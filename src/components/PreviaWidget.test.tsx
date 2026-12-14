@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuth } from "@/auth/AuthContext";
-import { ChatPrevia } from "@/components/PreviaWidget";
+import { ChatPrevia, PreviaWidget } from "@/components/PreviaWidget";
 import { api } from "@/lib/api";
 import type { Mensagem, Usuario } from "@/lib/tipos";
+import { renderComNavegacao } from "@/test/navegacao";
 
 vi.mock("@/auth/AuthContext", () => ({ useAuth: vi.fn() }));
 vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: vi.fn() }));
@@ -20,9 +21,14 @@ function mensagem(id: string, papel: Mensagem["papel"], conteudo: string): Mensa
 }
 
 let cache: QueryClient;
-function montar(usuario: Usuario | null) {
+function montar(usuario: Usuario | null, flutuante = false) {
   vi.mocked(useAuth).mockReturnValue({ usuario, carregando: false, saindo: false, pode: () => false, tem: () => false, entrar: vi.fn(), sair: vi.fn(), recarregar: vi.fn() });
-  render(<QueryClientProvider client={cache}><ChatPrevia /></QueryClientProvider>);
+  if (flutuante) {
+    renderComNavegacao(<QueryClientProvider client={cache}><PreviaWidget /></QueryClientProvider>, "/");
+    fireEvent.click(screen.getByRole("button", { name: "Abrir atendimento inteligente (TchapIA)" }));
+  } else {
+    render(<QueryClientProvider client={cache}><ChatPrevia /></QueryClientProvider>);
+  }
   return screen.getByRole("textbox", { name: "Mensagem para o TchapIA" });
 }
 
@@ -52,6 +58,56 @@ afterEach(() => {
   cache.clear();
   sessionStorage.clear();
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  vi.unstubAllGlobals();
+});
+
+describe("leitura das respostas do TchapIA", () => {
+  function montarLeitura() {
+    const conteudo = "### Como consultar\n- Abra **Minhas solicitações** [Fonte: Guia]\n- Entre no [Portal](https://exemplo.com)\n- Confira https://exemplo.com/ajuda.";
+    sessionStorage.setItem("tchapia-visitante", JSON.stringify([mensagem("resposta", "assistente", conteudo)]));
+    const vozPortuguesa = { lang: "pt-PT", localService: true };
+    const vozBrasileira = { lang: "pt-BR", localService: true };
+    class Fala {
+      constructor(public text: string) {}
+      onend?: () => void;
+      onerror?: (e: { error: string }) => void;
+    }
+    const speak = vi.fn<(fala: Fala) => void>();
+    const cancel = vi.fn();
+    vi.stubGlobal("SpeechSynthesisUtterance", Fala);
+    vi.stubGlobal("speechSynthesis", { speak, cancel, getVoices: () => [vozPortuguesa, vozBrasileira] });
+    vi.mocked(api).mockResolvedValue({ sugestoes: [] });
+    montar(null);
+    return { speak, cancel, vozBrasileira, conteudo };
+  }
+
+  it("lê o texto com voz brasileira, ritmo mais lento e pausas entre os itens", () => {
+    const { speak, vozBrasileira, conteudo } = montarLeitura();
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+
+    expect(speak).toHaveBeenCalledWith(expect.objectContaining({
+      text: "Como consultar. Abra Minhas solicitações. Entre no Portal. Confira link na resposta.",
+      voice: vozBrasileira,
+      lang: "pt-BR",
+      rate: 0.9,
+    }));
+    expect(screen.getByText((_texto, elemento) => elemento?.textContent === conteudo)).toBeVisible();
+  });
+
+  it("controla a leitura atual ao parar, tocar novamente ou receber um erro", () => {
+    const { speak, cancel } = montarLeitura();
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    fireEvent.click(screen.getByRole("button", { name: "Parar a leitura desta resposta" }));
+    expect(cancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+
+    act(() => speak.mock.calls[0]![0].onend?.());
+    expect(screen.getByRole("button", { name: "Parar a leitura desta resposta" })).toBeVisible();
+
+    act(() => speak.mock.calls[1]![0].onerror?.({ error: "language-unavailable" }));
+    expect(screen.getByText(/não encontrou uma voz em português/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Ouvir esta resposta" })).toBeVisible();
+  });
 });
 
 describe("envio no TchapIA", () => {
@@ -102,5 +158,46 @@ describe("envio no TchapIA", () => {
     expect(await screen.findByText(/Não foi possível concluir a operação/)).toBeVisible();
     expect(screen.queryByText(pergunta, { selector: "p" })).not.toBeInTheDocument();
     expect(campo).toHaveValue(pergunta);
+  });
+});
+
+describe("altura do chat flutuante", () => {
+  it.each(["mouse", "touch"])("permite ampliar e reduzir a janela com %s", (pointerType) => {
+    vi.mocked(api).mockResolvedValue({ sugestoes: [] });
+    const campo = montar(null, true);
+    const painel = screen.getByRole("region", { name: "Assistente TchapIA" });
+    const alca = screen.getByRole("button", { name: "Ajustar altura do chat" });
+    vi.spyOn(painel, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 380, 450));
+    const capturar = vi.fn();
+    Object.defineProperty(alca, "setPointerCapture", { value: capturar });
+    const ponteiro = { pointerId: 1, pointerType, isPrimary: true };
+    fireEvent.change(campo, { target: { value: pergunta } });
+
+    fireEvent.pointerDown(alca, { ...ponteiro, button: 0, clientY: 200 });
+    expect(capturar).toHaveBeenCalledWith(1);
+    fireEvent.pointerMove(alca, { ...ponteiro, clientY: 100 });
+    expect(painel).toHaveStyle({ height: "550px" });
+    fireEvent.pointerMove(alca, { ...ponteiro, clientY: 200 });
+    expect(painel).toHaveStyle({ height: "450px" });
+    fireEvent.pointerMove(alca, { ...ponteiro, clientY: 240 });
+    expect(painel).toHaveStyle({ height: "410px" });
+
+    fireEvent.lostPointerCapture(alca, ponteiro);
+    fireEvent.click(alca, { detail: 1 });
+    expect(painel).toHaveStyle({ height: "410px" });
+    expect(campo).toHaveValue(pergunta);
+  });
+
+  it("ajusta a altura com as setas do teclado", () => {
+    vi.mocked(api).mockResolvedValue({ sugestoes: [] });
+    montar(null, true);
+    const painel = screen.getByRole("region", { name: "Assistente TchapIA" });
+    const alca = screen.getByRole("button", { name: "Ajustar altura do chat" });
+    vi.spyOn(painel, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 380, 450));
+
+    fireEvent.keyDown(alca, { key: "ArrowUp" });
+    expect(painel).toHaveStyle({ height: "482px" });
+    fireEvent.keyDown(alca, { key: "ArrowDown" });
+    expect(painel).toHaveStyle({ height: "418px" });
   });
 });

@@ -13,43 +13,83 @@ import { cn, dataHora } from "@/lib/utils";
 const APRESENTACAO =
   "Olá! Sou o TchapIA, assistente virtual do MTPrev Digital (protótipo acadêmico). Respondo com base em fontes institucionais e não tomo decisões sobre casos individuais. Como posso ajudar?";
 
-/** Leitura em voz alta com controle de parada: guarda qual mensagem está sendo lida. */
+function prepararTextoFalado(texto: string) {
+  return texto
+    .replace(/\[Fonte:[^\]]*\]/gi, " ")
+    .replace(/!?\[([^\]\n]+)\]\(https?:\/\/[^\s)]+\)/gi, "$1")
+    .replace(/<?https?:\/\/[^\s<>]+>?/gi, (link) => `link na resposta${link.match(/[.,;!?]+$/)?.[0] ?? ""}`)
+    .replace(/(\*\*|__|\*|_|\x60)(\S(?:.*?\S)?)\1/g, "$2")
+    .split("\n")
+    .map((linha) => linha.replace(/^\s*(?:#{1,6}|>|[-*+])\s+/, "").replace(/\s+([,.;:!?])/g, "$1").trim())
+    .filter(Boolean)
+    .map((linha) => /[.,;:!?…]["”’)]*$/.test(linha) ? linha : `${linha}.`)
+    .join(" ");
+}
+
 function useLeitura() {
   const [falando, setFalando] = useState<string | null>(null);
   const [suportado, setSuportado] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const atual = useRef<{ id: string; fala: SpeechSynthesisUtterance } | null>(null);
 
-  useEffect(() => setSuportado("speechSynthesis" in window), []);
+  useEffect(() => {
+    if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance !== "function") return;
+    window.speechSynthesis.getVoices();
+    setSuportado(true);
+    return () => {
+      if (!atual.current) return;
+      atual.current = null;
+      window.speechSynthesis.cancel();
+    };
+  }, []);
 
   const parar = useCallback(() => {
-    if (suportado) window.speechSynthesis.cancel();
+    const estavaLendo = atual.current !== null;
+    atual.current = null;
+    if (estavaLendo) window.speechSynthesis.cancel();
     setFalando(null);
-  }, [suportado]);
+    setErro(null);
+  }, []);
 
-  const alternar = useCallback(
-    (id: string, texto: string) => {
-      if (!suportado) return;
-      window.speechSynthesis.cancel();
-      if (falando === id) {
-        setFalando(null);
-        return;
+  function alternar(id: string, texto: string) {
+    if (!suportado) return;
+    const pararMesmaMensagem = atual.current?.id === id;
+    parar();
+    if (pararMesmaMensagem) return;
+
+    const textoFalado = prepararTextoFalado(texto);
+    if (!textoFalado) return;
+    const sintese = window.speechSynthesis;
+    const vozes = sintese.getVoices();
+    const idioma = (voz: SpeechSynthesisVoice) => voz.lang.toLowerCase().replaceAll("_", "-");
+    const voz = vozes.find((v) => idioma(v) === "pt-br" && v.localService)
+      ?? vozes.find((v) => idioma(v) === "pt-br")
+      ?? vozes.find((v) => /^pt(?:-|$)/.test(idioma(v)));
+    const fala = new window.SpeechSynthesisUtterance(textoFalado);
+    if (voz) fala.voice = voz;
+    fala.lang = voz?.lang ?? "pt-BR";
+    fala.rate = 0.9;
+    const terminar = (erro?: string) => {
+      if (atual.current?.fala !== fala) return;
+      atual.current = null;
+      setFalando(null);
+      setErro(erro ?? null);
+    };
+    fala.onend = () => terminar();
+    fala.onerror = ({ error }) => {
+      if (error === "canceled" || error === "interrupted") terminar();
+      else if (error === "language-unavailable" || error === "voice-unavailable") {
+        terminar("O navegador não encontrou uma voz em português para ler esta resposta.");
+      } else {
+        terminar("Não foi possível ler esta resposta em voz alta.");
       }
-      const u = new SpeechSynthesisUtterance(texto.replace(/\[Fonte:[^\]]+\]/g, ""));
-      u.lang = "pt-BR";
-      // cancel() dispara o fim da leitura anterior: só limpa se ainda for esta mensagem.
-      const fim = () => setFalando((f) => (f === id ? null : f));
-      u.onend = fim;
-      u.onerror = fim;
-      setFalando(id);
-      window.speechSynthesis.speak(u);
-    },
-    [falando, suportado],
-  );
+    };
+    atual.current = { id, fala };
+    setFalando(id);
+    sintese.speak(fala);
+  }
 
-  useEffect(() => () => {
-    if (suportado) window.speechSynthesis.cancel(); // fechar o chat interrompe a leitura
-  }, [suportado]);
-
-  return { falando, alternar, parar, suportado };
+  return { falando, alternar, parar, suportado, erro };
 }
 
 /** Resposta do chat sem login (não gravada no servidor). */
@@ -397,7 +437,7 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
   const chips = lista.length === 0 ? (sugestoes.data?.sugestoes ?? []) : sugestoesResp;
   const enviando = pendente !== null || enviar.isPending;
   return (
-    <div className={cn("flex flex-col", compacto ? "h-[min(28rem,calc(100dvh-10rem))]" : "h-[70vh]")}>
+    <div className={cn("flex flex-col", compacto ? "min-h-0 flex-1" : "h-[70vh]")}>
       <div className="flex items-center justify-between gap-2 border-b border-mt-borda px-3 py-2 text-xs text-mt-suave">
         {usuario ? (
           <span>{ativa ? `Conversa iniciada em ${dataHora(ativa.criado_em)} · expira em ${dataHora(ativa.expira_em)}` : "Nova conversa"}</span>
@@ -447,6 +487,7 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
         <div ref={fim} />
       </div>
       {erro && <Alerta tipo="erro" className="m-2">{erro}</Alerta>}
+      {leitura.erro && <Alerta tipo="aviso" className="m-2">{leitura.erro}</Alerta>}
       {!!perfil.length && (
         <div className="mx-3 mt-2 rounded-lg border border-mt-verde-escuro/30 bg-emerald-50/60 px-3 py-2">
           <p className="flex items-center gap-1.5 text-xs font-bold text-mt-verde-escuro">
@@ -515,12 +556,55 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
 
 export function PreviaWidget() {
   const [aberto, setAberto] = useState(false);
+  const [altura, setAltura] = useState<number | "100dvh" | null>(null);
+  const painel = useRef<HTMLElement>(null);
+  const arraste = useRef<{ ponteiro: number; y: number; altura: number } | null>(null);
+  const arrastou = useRef(false);
   const pathname = usePathname();
   if (pathname === "/assistente") return null;
   return (
     <div className="fixed bottom-4 right-4 z-40">
       {aberto && (
-        <section aria-label="Assistente TchapIA" className="mb-3 w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-mt-borda bg-white shadow-2xl">
+        <section
+          ref={painel}
+          aria-label="Assistente TchapIA"
+          className="mb-3 flex max-h-[var(--limite-altura-chat)] min-h-[min(15rem,var(--limite-altura-chat))] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-mt-borda bg-white shadow-2xl [--limite-altura-chat:max(0px,calc(100dvh-7.75rem))]"
+          style={{ height: altura ?? "32rem" }}
+        >
+          <button
+            type="button"
+            className="grid h-6 shrink-0 cursor-ns-resize touch-none select-none place-items-center border-b border-mt-borda bg-mt-fundo hover:bg-mt-bloco focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-mt-verde-escuro"
+            aria-label="Ajustar altura do chat"
+            aria-keyshortcuts="ArrowUp ArrowDown"
+            title="Arraste para ajustar a altura do chat"
+            onPointerDown={(e) => {
+              if (e.button !== 0 || !e.isPrimary || arraste.current || !painel.current) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              arrastou.current = false;
+              arraste.current = { ponteiro: e.pointerId, y: e.clientY, altura: painel.current.getBoundingClientRect().height };
+            }}
+            onPointerMove={(e) => {
+              const inicio = arraste.current;
+              if (!inicio || inicio.ponteiro !== e.pointerId) return;
+              if (!arrastou.current && Math.abs(inicio.y - e.clientY) < 4) return;
+              arrastou.current = true;
+              setAltura(Math.max(0, inicio.altura + inicio.y - e.clientY));
+            }}
+            onLostPointerCapture={(e) => {
+              if (arraste.current?.ponteiro === e.pointerId) arraste.current = null;
+            }}
+            onKeyDown={(e) => {
+              if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || !painel.current) return;
+              e.preventDefault();
+              const delta = e.key === "ArrowUp" ? 32 : -32;
+              setAltura(Math.max(0, painel.current.getBoundingClientRect().height + delta));
+            }}
+            onClick={(e) => {
+              if (e.detail === 0 || !arrastou.current) setAltura((atual) => atual === "100dvh" ? null : "100dvh");
+            }}
+          >
+            <span className="h-1 w-10 rounded-full bg-mt-suave" aria-hidden />
+          </button>
           <header className="bg-mt-gradiente flex items-center justify-between px-3 py-2 text-white">
             <span className="flex items-center gap-2 font-bold">
               <Bot className="h-5 w-5 text-mt-verde" aria-hidden /> TchapIA
