@@ -78,7 +78,7 @@ function lerVisitante(): Mensagem[] {
 
 function msgLocal(papel: Mensagem["papel"], conteudo: string, extra: Partial<Mensagem> = {}): Mensagem {
   return {
-    id: crypto.randomUUID(),
+    id: extra.id ?? crypto.randomUUID(),
     papel,
     conteudo,
     origem: "texto",
@@ -110,9 +110,9 @@ function criarReconhecedor(): Reconhecedor | null {
   return C ? new C() : null;
 }
 
-type PropsBolha = { m: Mensagem; lendo: boolean; podeLer: boolean; onLer: () => void };
+type PropsBolha = { m: Mensagem; lendo: boolean; podeLer: boolean; onLer: () => void; pendente?: boolean };
 
-function BolhaMensagem({ m, lendo, podeLer, onLer }: PropsBolha) {
+function BolhaMensagem({ m, lendo, podeLer, onLer, pendente }: PropsBolha) {
   const usuario = m.papel === "usuario";
   return (
     <li className={cn("flex gap-2", usuario && "flex-row-reverse")}>
@@ -122,7 +122,7 @@ function BolhaMensagem({ m, lendo, podeLer, onLer }: PropsBolha) {
       <div className={cn("max-w-[85%] rounded-xl px-3 py-2 text-sm", usuario ? "bg-mt-verde-escuro text-white" : "border border-mt-borda bg-white text-mt-texto")}>
         <p className="sr-only">{usuario ? "Você disse:" : "TchapIA respondeu:"}</p>
         <p className="whitespace-pre-line">{m.conteudo}</p>
-        {m.origem === "audio" && <p className="mt-1 text-xs opacity-80">(transcrito de áudio)</p>}
+        {m.origem === "audio" && !pendente && <p className="mt-1 text-xs opacity-80">(transcrito de áudio)</p>}
         {!usuario && (
           <>
             {!!m.fontes?.length && (
@@ -181,11 +181,13 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
   const [perfil, setPerfil] = useState<Troca["perfil"]>([]);
   const [gravando, setGravando] = useState(false);
   const [visitante, setVisitante] = useState<Mensagem[]>([]);
+  const [pendente, setPendente] = useState<Mensagem | null>(null);
   const [historicoLido, setHistoricoLido] = useState(false);
   const [sugestoesResp, setSugestoesResp] = useState<string[]>([]);
   const gravador = useRef<MediaRecorder | null>(null);
   const reconhecedor = useRef<Reconhecedor | null>(null);
   const ditado = useRef("");
+  const envioEmAndamento = useRef(false);
   const fim = useRef<HTMLDivElement>(null);
   const leitura = useLeitura();
 
@@ -216,7 +218,7 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
 
   useEffect(() => {
     fim.current?.scrollIntoView({ block: "end" });
-  }, [mensagens.data?.length, visitante.length]);
+  }, [mensagens.data?.length, visitante.length, pendente]);
 
   async function garantirConversa(): Promise<string> {
     if (conversaId && ativa?.ativa !== false) return conversaId;
@@ -226,7 +228,7 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
     return c.id;
   }
 
-  type Entrada = { texto?: string; audio?: Blob; origem?: "texto" | "audio" };
+  type Entrada = { texto?: string; audio?: Blob; origem?: "texto" | "audio"; limparCampo?: boolean };
 
   async function enviarVisitante(entrada: Entrada): Promise<void> {
     const origem = entrada.audio ? "audio" : (entrada.origem ?? "texto");
@@ -270,12 +272,35 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
       setAcoes(t.acoes);
       setSugestoesResp(t.sugestoes);
       setPerfil(t.perfil ?? []);
-      await qc.invalidateQueries({ queryKey: ["mensagens"] });
+      const chaveMensagens = ["mensagens", id];
+      await qc.cancelQueries({ queryKey: chaveMensagens, exact: true });
+      qc.setQueryData<Mensagem[]>(chaveMensagens, (historico = []) => {
+        const novas = [t.mensagem_usuario, t.resposta].filter((m) => !historico.some((anterior) => anterior.id === m.id));
+        return [...historico, ...novas];
+      });
+      void qc.invalidateQueries({ queryKey: chaveMensagens, exact: true });
     },
-    onMutate: () => setErro(null),
-    onSuccess: () => setTexto(""),
-    onError: (e) => setErro(mensagemErro(e)),
+    onError: (e, entrada) => {
+      setErro(mensagemErro(e));
+      if (entrada.limparCampo) setTexto((rascunho) => rascunho || entrada.texto || "");
+    },
+    onSettled: () => {
+      setPendente(null);
+      envioEmAndamento.current = false;
+    },
   });
+
+  function enviarEntrada(entrada: Entrada) {
+    if (envioEmAndamento.current || encerrar.isPending || excluir.isPending) return;
+    envioEmAndamento.current = true;
+    setErro(null);
+    setPendente(msgLocal("usuario", entrada.texto ?? "Mensagem de áudio enviada", {
+      id: "envio-pendente",
+      origem: entrada.audio ? "audio" : (entrada.origem ?? "texto"),
+    }));
+    if (entrada.limparCampo) setTexto("");
+    enviar.mutate(entrada);
+  }
 
   // Atualiza o cache ANTES de soltar a conversa: senão o efeito de "retomar conversa aberta" a reseleciona
   // a partir da lista antiga, e parece que Encerrar/Excluir não fizeram nada.
@@ -341,7 +366,7 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
         reconhecedor.current = null;
         setGravando(false);
         const t = ditado.current.trim();
-        if (t) enviar.mutate({ texto: t, origem: "audio" });
+        if (t) enviarEntrada({ texto: t, origem: "audio", limparCampo: true });
       };
       reconhecedor.current = rec;
       setErro(null);
@@ -358,7 +383,7 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
       rec.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
         setGravando(false);
-        enviar.mutate({ audio: new Blob(partes, { type: rec.mimeType || "audio/webm" }) });
+        enviarEntrada({ audio: new Blob(partes, { type: rec.mimeType || "audio/webm" }) });
       };
       gravador.current = rec;
       rec.start();
@@ -370,6 +395,7 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
 
   const lista = usuario ? (mensagens.data ?? []) : visitante;
   const chips = lista.length === 0 ? (sugestoes.data?.sugestoes ?? []) : sugestoesResp;
+  const enviando = pendente !== null || enviar.isPending;
   return (
     <div className={cn("flex flex-col", compacto ? "h-[min(28rem,calc(100dvh-10rem))]" : "h-[70vh]")}>
       <div className="flex items-center justify-between gap-2 border-b border-mt-borda px-3 py-2 text-xs text-mt-suave">
@@ -385,22 +411,22 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
           </span>
         )}
         {!usuario && lista.length > 0 && (
-          <Button variante="fantasma" tamanho="p" onClick={limparVisitante} aria-label="Limpar conversa">
+          <Button variante="fantasma" tamanho="p" onClick={limparVisitante} disabled={enviando || gravando} aria-label="Limpar conversa">
             <Trash2 className="h-4 w-4" aria-hidden /> Limpar
           </Button>
         )}
         {usuario && conversaId && (
           <span className="flex gap-1">
-            <Button variante="fantasma" tamanho="p" onClick={() => encerrar.mutate(conversaId)} carregando={encerrar.isPending} disabled={excluir.isPending} aria-label="Encerrar conversa">
+            <Button variante="fantasma" tamanho="p" onClick={() => encerrar.mutate(conversaId)} carregando={encerrar.isPending} disabled={enviando || gravando || excluir.isPending} aria-label="Encerrar conversa">
               <XCircle className="h-4 w-4" aria-hidden /> Encerrar
             </Button>
-            <Button variante="fantasma" tamanho="p" onClick={() => confirm("Excluir esta conversa e suas mensagens?") && excluir.mutate(conversaId)} carregando={excluir.isPending} disabled={encerrar.isPending} aria-label="Excluir conversa">
+            <Button variante="fantasma" tamanho="p" onClick={() => confirm("Excluir esta conversa e suas mensagens?") && excluir.mutate(conversaId)} carregando={excluir.isPending} disabled={enviando || gravando || encerrar.isPending} aria-label="Excluir conversa">
               <Trash2 className="h-4 w-4" aria-hidden /> Excluir
             </Button>
           </span>
         )}
       </div>
-      <div className="flex-1 overflow-y-auto bg-mt-fundo p-3" aria-live="polite" aria-busy={enviar.isPending}>
+      <div className="flex-1 overflow-y-auto bg-mt-fundo p-3" aria-live="polite">
         <ul className="space-y-3">
           <li className="flex gap-2">
             <span className="mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-mt-azul text-white" aria-hidden>
@@ -411,7 +437,8 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
           {lista.map((m) => (
             <BolhaMensagem key={m.id} m={m} lendo={leitura.falando === m.id} podeLer={leitura.suportado} onLer={() => leitura.alternar(m.id, m.conteudo)} />
           ))}
-          {enviar.isPending && (
+          {pendente && <BolhaMensagem m={pendente} lendo={false} podeLer={false} onLer={leitura.parar} pendente />}
+          {enviando && (
             <li className="text-sm text-mt-suave" role="status">
               TchapIA está consultando as fontes…
             </li>
@@ -441,10 +468,10 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
           ))}
         </div>
       )}
-      {!!chips.length && !enviar.isPending && (
+      {!!chips.length && !enviando && !gravando && (
         <div className="flex flex-wrap gap-2 px-3 pt-2" aria-label="Sugestões de perguntas">
           {chips.slice(0, compacto ? 3 : 6).map((s) => (
-            <button key={s} className="rounded-full border border-mt-verde-escuro px-3 py-1 text-xs text-mt-verde-escuro hover:bg-emerald-50" onClick={() => enviar.mutate({ texto: s })}>
+            <button key={s} className="rounded-full border border-mt-verde-escuro px-3 py-1 text-xs text-mt-verde-escuro hover:bg-emerald-50" onClick={() => enviarEntrada({ texto: s })}>
               {s}
             </button>
           ))}
@@ -454,7 +481,7 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
         className="flex items-end gap-2 p-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (texto.trim()) enviar.mutate({ texto: texto.trim() });
+          if (!gravando && texto.trim()) enviarEntrada({ texto: texto.trim(), limparCampo: true });
         }}
       >
         <label htmlFor={compacto ? "msg-widget" : "msg-pagina"} className="sr-only">
@@ -471,15 +498,15 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              if (texto.trim()) enviar.mutate({ texto: texto.trim() });
+              if (!gravando && texto.trim()) enviarEntrada({ texto: texto.trim(), limparCampo: true });
             }
           }}
         />
-        <Button type="button" variante={gravando ? "perigo" : "contorno"} tamanho="icone" onClick={alternarGravacao} aria-label={gravando ? "Parar gravação e enviar" : "Gravar mensagem de áudio"} aria-pressed={gravando}>
+        <Button type="button" variante={gravando ? "perigo" : "contorno"} tamanho="icone" onClick={alternarGravacao} disabled={enviando || encerrar.isPending || excluir.isPending} aria-label={gravando ? "Parar gravação e enviar" : "Gravar mensagem de áudio"} aria-pressed={gravando}>
           {gravando ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
         </Button>
-        <Button type="submit" tamanho="icone" carregando={enviar.isPending} aria-label="Enviar mensagem">
-          {!enviar.isPending && <Send className="h-4 w-4" />}
+        <Button type="submit" tamanho="icone" carregando={enviando} disabled={gravando || encerrar.isPending || excluir.isPending} aria-label="Enviar mensagem">
+          {!enviando && <Send className="h-4 w-4" />}
         </Button>
       </form>
     </div>
