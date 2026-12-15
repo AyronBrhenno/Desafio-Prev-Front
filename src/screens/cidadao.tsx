@@ -431,32 +431,34 @@ export function RespostaAprovada() {
     );
   const r = q.data;
   return (
-    <Pagina titulo="Resposta aprovada" descricao={<>Protocolo {r.protocolo} · {r.servico}</>} largura="max-w-3xl">
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5 text-mt-verde-escuro" aria-hidden /> Revisada e aprovada em {dataHora(r.aprovada_em)}</CardTitle>
-          <CardDescription>Versão {r.versao} da resposta</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="whitespace-pre-line rounded-lg bg-mt-fundo p-4 text-sm leading-relaxed">{r.resposta}</div>
-          {!!r.pendencias.length && (
-            <div><h2 className="font-bold text-mt-azul">Pendências</h2><ul className="list-disc pl-5 text-sm">{r.pendencias.map((p) => <li key={p}>{p}</li>)}</ul></div>
-          )}
-          {!!r.fontes.length && (
-            <div>
-              <h2 className="font-bold text-mt-azul">Fontes</h2>
-              <ul className="space-y-1 text-sm">
-                {r.fontes.map((f, i) => (
-                  <li key={i}>{f.url ? <a href={f.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-mt-azul underline">{f.titulo}{f.pagina ? `, p. ${f.pagina}` : ""} <ExternalLink className="h-3 w-3" aria-hidden /></a> : <>{f.titulo}{f.pagina ? `, p. ${f.pagina}` : ""}</>}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <Alerta tipo="aviso">{r.aviso}</Alerta>
-          <Button variante="contorno" onClick={() => window.print()}>Imprimir</Button>
-        </CardContent>
-      </Card>
-    </Pagina>
+    <div className="resposta-impressao">
+      <Pagina titulo="Resposta aprovada" descricao={<>Protocolo {r.protocolo} · {r.servico}</>} largura="max-w-3xl">
+        <Card className="print:border-0 print:shadow-none print:ring-0">
+          <CardHeader className="print:break-inside-avoid print:border-b print:border-black print:px-0 print:pt-0">
+            <CardTitle className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5 text-mt-verde-escuro" aria-hidden /> Revisada e aprovada em {dataHora(r.aprovada_em)}</CardTitle>
+            <CardDescription>Versão {r.versao} da resposta</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4 print:px-0 print:pt-4">
+            <div className="whitespace-pre-line rounded-lg bg-mt-fundo p-4 text-sm leading-relaxed print:p-0 print:text-[11pt]">{r.resposta}</div>
+            {!!r.pendencias.length && (
+              <div><h2 className="font-bold text-mt-azul print:break-after-avoid">Pendências</h2><ul className="list-disc pl-5 text-sm">{r.pendencias.map((p) => <li key={p}>{p}</li>)}</ul></div>
+            )}
+            {!!r.fontes.length && (
+              <div>
+                <h2 className="font-bold text-mt-azul print:break-after-avoid">Fontes</h2>
+                <ul className="space-y-1 text-sm">
+                  {r.fontes.map((f, i) => (
+                    <li key={i}>{f.url ? <a href={f.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-mt-azul underline print:inline">{f.titulo}{f.pagina ? `, p. ${f.pagina}` : ""} <ExternalLink className="h-3 w-3" aria-hidden /></a> : <>{f.titulo}{f.pagina ? `, p. ${f.pagina}` : ""}</>}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <Alerta tipo="aviso" className="print:block print:break-inside-avoid">{r.aviso}</Alerta>
+            <Button variante="contorno" className="print:hidden" onClick={() => window.print()}>Imprimir</Button>
+          </CardContent>
+        </Card>
+      </Pagina>
+    </div>
   );
 }
 

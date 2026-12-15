@@ -205,7 +205,7 @@ export function Rodape() {
 
 export function LayoutPortal({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="layout-portal flex min-h-screen flex-col">
       <AvisoAcademico />
       <Cabecalho />
       <main id="conteudo" tabIndex={-1} className="flex-1">
