@@ -21,8 +21,6 @@ docker compose up --build -d
 
 Abra `http://localhost:8080`. O Next.js encaminha `/api` para a API publicada na porta 8000 do host. Para usar outra origem acessível pelo contêiner, defina `API_UPSTREAM` no `.env` e execute `docker compose up -d` para aplicar a alteração.
 
-`NEXT_PUBLIC_URL_PUBLICA` é opcional e define o endereço usado pelo QR Code de cadastro. O valor é incorporado durante o build. No Docker, execute `docker compose up --build -d` após alterá-lo.
-
 ## Testes
 
 ```bash

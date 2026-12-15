@@ -4,8 +4,6 @@ services:
   frontend:
     build:
       context: .
-      args:
-        NEXT_PUBLIC_URL_PUBLICA: ${NEXT_PUBLIC_URL_PUBLICA:-}
     environment:
       API_UPSTREAM: ${API_UPSTREAM:-http://host.docker.internal:8000}
     extra_hosts:

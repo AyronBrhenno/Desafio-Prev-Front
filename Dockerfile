@@ -6,8 +6,6 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 COPY . .
-ARG NEXT_PUBLIC_URL_PUBLICA=
-ENV NEXT_PUBLIC_URL_PUBLICA=$NEXT_PUBLIC_URL_PUBLICA
 RUN npm run build
 RUN npm prune --omit=dev --no-audit --no-fund
 

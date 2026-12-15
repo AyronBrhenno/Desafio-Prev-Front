@@ -24,7 +24,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { inicioDoPerfil, useAuth } from "@/auth/AuthContext";
 import { PreviaWidget } from "@/components/PreviaWidget";
-import { QrCadastro } from "@/components/QrCadastro";
 import { VLibras } from "@/components/VLibras";
 import { api } from "@/lib/api";
 import type { Notificacao } from "@/lib/tipos";
@@ -215,7 +214,6 @@ export function LayoutPortal({ children }: { children: ReactNode }) {
       <Rodape />
       <PreviaWidget />
       <VLibras />
-      <QrCadastro />
     </div>
   );
 }
