@@ -54,8 +54,7 @@ function TituloCategoria({ id, children }: { id?: string; children: React.ReactN
 
 export function Inicio() {
   const [busca, setBusca] = useState("");
-  const servicos = useServicos();
-  const filtrados = (servicos.data ?? []).filter((s) => !busca || `${s.nome} ${s.descricao}`.toLowerCase().includes(busca.toLowerCase()));
+  const servicos = useServicos(busca.trim());
 
   return (
     <>
@@ -79,7 +78,7 @@ export function Inicio() {
               <label htmlFor="busca-servico" className="sr-only">Buscar serviço</label>
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-mt-suave" aria-hidden />
-                <Input id="busca-servico" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Busque um serviço: aposentadoria, simulação, averbação…" className="h-12 pl-11 text-base text-mt-texto" />
+                <Input id="busca-servico" value={busca} maxLength={100} onChange={(e) => setBusca(e.target.value)} placeholder="Busque um serviço: aposentadoria, simulação, averbação…" className="h-12 pl-11 text-base text-mt-texto" />
               </div>
               <Button type="submit" variante="destaque" tamanho="g" aria-label="Buscar">
                 <Search className="h-5 w-5" />
@@ -112,9 +111,9 @@ export function Inicio() {
         </div>
         {servicos.isLoading && <Carregando />}
         {servicos.isError && <Alerta tipo="erro">Não foi possível carregar os serviços. {mensagemErro(servicos.error)}</Alerta>}
-        {servicos.data && !filtrados.length && <Vazio titulo="Nenhum serviço encontrado para a busca." />}
+        {servicos.data?.length === 0 && <Vazio titulo="Nenhum serviço encontrado para a busca." />}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          {filtrados.map((s) => <CartaoServico key={s.codigo} s={s} />)}
+          {servicos.data?.map((s) => <CartaoServico key={s.codigo} s={s} />)}
         </div>
         <div className="mt-6 text-center">
           <LinkButton href="/servicos" variante="contorno" className="border-mt-verde-escuro text-mt-verde-escuro hover:bg-mt-verde/10">Veja todos os serviços</LinkButton>
