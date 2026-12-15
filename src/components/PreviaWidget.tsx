@@ -1,17 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Brain, ExternalLink, Mic, Send, Square, Trash2, UserRound, Volume2, VolumeX, X, XCircle } from "lucide-react";
+import { Bot, Brain, ExternalLink, LoaderCircle, Mic, Send, Square, Trash2, UserRound, Volume2, VolumeX, X, XCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/auth/AuthContext";
 import { RoboMascote } from "@/components/RoboMascote";
 import { Alerta, Badge, Button, LinkButton, Textarea } from "@/components/ui";
-import { api, mensagemErro } from "@/lib/api";
+import { api, ErroApi, mensagemErro, requisicao } from "@/lib/api";
 import type { Conversa, FonteChat, Mensagem, Troca } from "@/lib/tipos";
 import { cn, dataHora } from "@/lib/utils";
 
 const APRESENTACAO =
   "Olá! Sou o TchapIA, assistente virtual do MTPrev Digital (protótipo acadêmico). Respondo com base em fontes institucionais e não tomo decisões sobre casos individuais. Como posso ajudar?";
+const ID_APRESENTACAO = "tchapia-apresentacao";
+const TEMPO_ESPERA_NARRACAO_MS = 30_000;
 
 function prepararTextoFalado(texto: string) {
   return texto
@@ -26,32 +28,79 @@ function prepararTextoFalado(texto: string) {
     .join(" ");
 }
 
+type Leitura = {
+  id: string;
+  controlador: AbortController;
+  audio: HTMLAudioElement | null;
+  url: string | null;
+  fala: SpeechSynthesisUtterance | null;
+  sintese: SpeechSynthesis | null;
+  temporizador: ReturnType<typeof setTimeout> | null;
+};
+
+function podeReproduzirAudio() {
+  return typeof Audio === "function" && typeof URL.createObjectURL === "function";
+}
+
+function podeNarrarNoNavegador() {
+  return typeof window.SpeechSynthesisUtterance === "function"
+    && typeof window.speechSynthesis?.speak === "function";
+}
+
+function liberarLeitura(leitura: Leitura) {
+  leitura.controlador.abort();
+  if (leitura.temporizador !== null) clearTimeout(leitura.temporizador);
+  leitura.temporizador = null;
+  if (leitura.audio) {
+    leitura.audio.onended = null;
+    leitura.audio.onerror = null;
+    leitura.audio.pause();
+    leitura.audio.removeAttribute("src");
+    leitura.audio.load();
+    leitura.audio = null;
+  }
+  if (leitura.url) URL.revokeObjectURL(leitura.url);
+  leitura.url = null;
+  if (leitura.fala) {
+    leitura.fala.onend = null;
+    leitura.fala.onerror = null;
+    leitura.fala = null;
+    leitura.sintese?.cancel();
+  }
+}
+
 function useLeitura() {
   const [falando, setFalando] = useState<string | null>(null);
+  const [carregando, setCarregando] = useState<string | null>(null);
   const [suportado, setSuportado] = useState(false);
+  const [usandoNavegador, setUsandoNavegador] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
-  const atual = useRef<{ id: string; fala: SpeechSynthesisUtterance } | null>(null);
+  const atual = useRef<Leitura | null>(null);
+  // Repetir a última narração não exige uma nova geração paga.
+  const ultimoAudio = useRef<{ texto: string; blob: Blob } | null>(null);
 
   useEffect(() => {
-    if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance !== "function") return;
-    window.speechSynthesis.getVoices();
-    setSuportado(true);
+    setSuportado(podeReproduzirAudio() || podeNarrarNoNavegador());
+    if (podeNarrarNoNavegador()) window.speechSynthesis.getVoices();
     return () => {
-      if (!atual.current) return;
+      const leitura = atual.current;
       atual.current = null;
-      window.speechSynthesis.cancel();
+      ultimoAudio.current = null;
+      if (leitura) liberarLeitura(leitura);
     };
   }, []);
 
   const parar = useCallback(() => {
-    const estavaLendo = atual.current !== null;
+    const leitura = atual.current;
     atual.current = null;
-    if (estavaLendo) window.speechSynthesis.cancel();
+    if (leitura) liberarLeitura(leitura);
     setFalando(null);
+    setCarregando(null);
+    setUsandoNavegador(false);
     setErro(null);
   }, []);
 
-  function alternar(id: string, texto: string) {
+  async function alternar(id: string, texto: string) {
     if (!suportado) return;
     const pararMesmaMensagem = atual.current?.id === id;
     parar();
@@ -59,37 +108,117 @@ function useLeitura() {
 
     const textoFalado = prepararTextoFalado(texto);
     if (!textoFalado) return;
-    const sintese = window.speechSynthesis;
-    const vozes = sintese.getVoices();
-    const idioma = (voz: SpeechSynthesisVoice) => voz.lang.toLowerCase().replaceAll("_", "-");
-    const voz = vozes.find((v) => idioma(v) === "pt-br" && v.localService)
-      ?? vozes.find((v) => idioma(v) === "pt-br")
-      ?? vozes.find((v) => /^pt(?:-|$)/.test(idioma(v)));
-    const fala = new window.SpeechSynthesisUtterance(textoFalado);
-    if (voz) fala.voice = voz;
-    fala.lang = voz?.lang ?? "pt-BR";
-    fala.rate = 0.9;
-    const terminar = (erro?: string) => {
-      if (atual.current?.fala !== fala) return;
-      atual.current = null;
-      setFalando(null);
-      setErro(erro ?? null);
+
+    const leitura: Leitura = {
+      id, controlador: new AbortController(), audio: null, url: null,
+      fala: null, sintese: null, temporizador: null,
     };
-    fala.onend = () => terminar();
-    fala.onerror = ({ error }) => {
-      if (error === "canceled" || error === "interrupted") terminar();
-      else if (error === "language-unavailable" || error === "voice-unavailable") {
-        terminar("O navegador não encontrou uma voz em português para ler esta resposta.");
-      } else {
-        terminar("Não foi possível ler esta resposta em voz alta.");
+    atual.current = leitura;
+    setCarregando(id);
+    const terminar = (mensagem?: string) => {
+      if (atual.current !== leitura) return;
+      atual.current = null;
+      liberarLeitura(leitura);
+      setFalando(null);
+      setCarregando(null);
+      setUsandoNavegador(false);
+      setErro(mensagem ?? null);
+    };
+
+    const usarNavegador = (falha?: unknown) => {
+      if (atual.current !== leitura || leitura.fala) return;
+      liberarLeitura(leitura);
+      if (!podeNarrarNoNavegador()) {
+        terminar(falha instanceof ErroApi
+          ? `${mensagemErro(falha)} A leitura alternativa não está disponível neste navegador.`
+          : "A narração está indisponível e este navegador não oferece uma voz alternativa.");
+        return;
+      }
+      try {
+        const sintese = window.speechSynthesis;
+        const vozes = sintese.getVoices();
+        const idioma = (voz: SpeechSynthesisVoice) => voz.lang.toLowerCase().replaceAll("_", "-");
+        const voz = vozes.find((v) => idioma(v) === "pt-br" && v.localService)
+          ?? vozes.find((v) => idioma(v) === "pt-br")
+          ?? vozes.find((v) => /^pt(?:-|$)/.test(idioma(v)) && v.localService)
+          ?? vozes.find((v) => /^pt(?:-|$)/.test(idioma(v)));
+        const fala = new window.SpeechSynthesisUtterance(textoFalado);
+        fala.lang = voz?.lang ?? "pt-BR";
+        fala.rate = 0.9;
+        if (voz) fala.voice = voz;
+        fala.onend = () => terminar();
+        fala.onerror = ({ error }) => {
+          if (error === "canceled" || error === "interrupted") terminar();
+          else if (error === "language-unavailable" || error === "voice-unavailable") {
+            terminar("O navegador não encontrou uma voz em português para ler este texto.");
+          } else {
+            terminar("Não foi possível ler o texto com a voz do navegador. Tente novamente.");
+          }
+        };
+        leitura.fala = fala;
+        leitura.sintese = sintese;
+        setCarregando(null);
+        setFalando(id);
+        setUsandoNavegador(true);
+        sintese.speak(fala);
+      } catch {
+        terminar("Não foi possível iniciar a leitura com a voz do navegador.");
       }
     };
-    atual.current = { id, fala };
-    setFalando(id);
-    sintese.speak(fala);
+
+    if (!podeReproduzirAudio()) {
+      usarNavegador();
+      return;
+    }
+    try {
+      leitura.audio = new Audio();
+      leitura.audio.onended = () => {
+        if (!leitura.fala) terminar();
+      };
+      leitura.audio.onerror = () => {
+        if (atual.current !== leitura || leitura.fala) return;
+        ultimoAudio.current = null;
+        usarNavegador();
+      };
+      let blob = ultimoAudio.current?.texto === textoFalado ? ultimoAudio.current.blob : null;
+      if (!blob) {
+        const baixarAudio = async () => {
+          const resposta = await requisicao("/chat/narracao", {
+            method: "POST", json: { texto: textoFalado }, signal: leitura.controlador.signal,
+          });
+          return resposta.blob();
+        };
+        const limiteEspera = new Promise<never>((_, reject) => {
+          leitura.temporizador = setTimeout(() => {
+            leitura.controlador.abort();
+            reject(new Error("Tempo de espera da narração excedido"));
+          }, TEMPO_ESPERA_NARRACAO_MS);
+        });
+        blob = await Promise.race([baixarAudio(), limiteEspera]);
+        if (leitura.temporizador !== null) clearTimeout(leitura.temporizador);
+        leitura.temporizador = null;
+        if (atual.current !== leitura || leitura.fala) return;
+        if (!blob.size || !blob.type.startsWith("audio/")) throw new Error("Áudio inválido");
+        ultimoAudio.current = { texto: textoFalado, blob };
+      }
+      leitura.url = URL.createObjectURL(blob);
+      leitura.audio.src = leitura.url;
+      await leitura.audio.play();
+      if (atual.current !== leitura || leitura.fala) return;
+      setCarregando(null);
+      setFalando(id);
+    } catch (e) {
+      if (atual.current !== leitura || leitura.fala) return;
+      if (e instanceof DOMException && e.name === "NotAllowedError") {
+        terminar("O navegador bloqueou a reprodução. Clique em Ouvir novamente para escutar a narração.");
+      } else {
+        if (leitura.url) ultimoAudio.current = null;
+        usarNavegador(e);
+      }
+    }
   }
 
-  return { falando, alternar, parar, suportado, erro };
+  return { falando, carregando, alternar, parar, suportado, usandoNavegador, erro };
 }
 
 /** Resposta do chat sem login (não gravada no servidor). */
@@ -150,9 +279,38 @@ function criarReconhecedor(): Reconhecedor | null {
   return C ? new C() : null;
 }
 
-type PropsBolha = { m: Mensagem; lendo: boolean; podeLer: boolean; onLer: () => void; pendente?: boolean };
+type PropsControleLeitura = {
+  lendo: boolean;
+  carregandoLeitura?: boolean;
+  podeLer: boolean;
+  onLer: () => void;
+  apresentacao?: boolean;
+};
 
-function BolhaMensagem({ m, lendo, podeLer, onLer, pendente }: PropsBolha) {
+function ControleLeitura({ lendo, carregandoLeitura = false, podeLer, onLer, apresentacao = false }: PropsControleLeitura) {
+  if (!podeLer) return null;
+  const alvo = apresentacao ? "da apresentação do TchapIA" : "desta resposta";
+  return (
+    <>
+      <button
+        type="button"
+        className={cn("inline-flex items-center gap-1 text-xs hover:underline", lendo || carregandoLeitura ? "font-bold text-red-700" : "text-mt-azul")}
+        onClick={onLer}
+        aria-label={carregandoLeitura ? `Cancelar a narração ${alvo}` : lendo ? `Parar a leitura ${alvo}` : apresentacao ? "Ouvir apresentação do TchapIA" : "Ouvir esta resposta"}
+        aria-pressed={lendo || carregandoLeitura}
+        title="Narração da OpenAI, com alternativa de voz do navegador"
+      >
+        {carregandoLeitura ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden /> : lendo ? <VolumeX className="h-3.5 w-3.5" aria-hidden /> : <Volume2 className="h-3.5 w-3.5" aria-hidden />}
+        {carregandoLeitura ? "Cancelar" : lendo ? "Parar" : "Ouvir"}
+      </button>
+      {carregandoLeitura && <span role="status" className="text-xs text-mt-suave">Gerando narração…</span>}
+    </>
+  );
+}
+
+type PropsBolha = PropsControleLeitura & { m: Mensagem; pendente?: boolean };
+
+function BolhaMensagem({ m, lendo, carregandoLeitura = false, podeLer, onLer, pendente }: PropsBolha) {
   const usuario = m.papel === "usuario";
   return (
     <li className={cn("flex gap-2", usuario && "flex-row-reverse")}>
@@ -191,17 +349,7 @@ function BolhaMensagem({ m, lendo, podeLer, onLer, pendente }: PropsBolha) {
               {m.encaminhada_humano && <Badge tom="amarelo">Encaminhado à equipe</Badge>}
               {m.alerta_seguranca && <Badge tom="vermelho">Solicitação recusada por segurança</Badge>}
               {m.modo_geracao && <Badge tom="neutro">modo: {m.modo_geracao}</Badge>}
-              {podeLer && (
-                <button
-                  className={cn("inline-flex items-center gap-1 text-xs hover:underline", lendo ? "font-bold text-red-700" : "text-mt-azul")}
-                  onClick={onLer}
-                  aria-label={lendo ? "Parar a leitura desta resposta" : "Ouvir esta resposta"}
-                  aria-pressed={lendo}
-                >
-                  {lendo ? <VolumeX className="h-3.5 w-3.5" aria-hidden /> : <Volume2 className="h-3.5 w-3.5" aria-hidden />}
-                  {lendo ? "Parar" : "Ouvir"}
-                </button>
-              )}
+              <ControleLeitura lendo={lendo} carregandoLeitura={carregandoLeitura} podeLer={podeLer} onLer={onLer} />
             </div>
           </>
         )}
@@ -472,10 +620,21 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
             <span className="mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-mt-azul text-white" aria-hidden>
               <Bot className="h-4 w-4" />
             </span>
-            <div className="max-w-[85%] rounded-xl border border-mt-borda bg-white px-3 py-2 text-sm">{APRESENTACAO}</div>
+            <div className="max-w-[85%] rounded-xl border border-mt-borda bg-white px-3 py-2 text-sm">
+              <p>{APRESENTACAO}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <ControleLeitura
+                  apresentacao
+                  lendo={leitura.falando === ID_APRESENTACAO}
+                  carregandoLeitura={leitura.carregando === ID_APRESENTACAO}
+                  podeLer={leitura.suportado}
+                  onLer={() => void leitura.alternar(ID_APRESENTACAO, APRESENTACAO)}
+                />
+              </div>
+            </div>
           </li>
           {lista.map((m) => (
-            <BolhaMensagem key={m.id} m={m} lendo={leitura.falando === m.id} podeLer={leitura.suportado} onLer={() => leitura.alternar(m.id, m.conteudo)} />
+            <BolhaMensagem key={m.id} m={m} lendo={leitura.falando === m.id} carregandoLeitura={leitura.carregando === m.id} podeLer={leitura.suportado} onLer={() => void leitura.alternar(m.id, m.conteudo)} />
           ))}
           {pendente && <BolhaMensagem m={pendente} lendo={false} podeLer={false} onLer={leitura.parar} pendente />}
           {enviando && (
@@ -486,6 +645,11 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
         </ul>
         <div ref={fim} />
       </div>
+      {leitura.suportado && (
+        <p className="px-3 pt-1 text-[10px] text-mt-suave" role="status">
+          {leitura.usandoNavegador ? "Usando a voz do navegador para esta leitura." : "Narração por IA da OpenAI, com alternativa de voz do navegador."}
+        </p>
+      )}
       {erro && <Alerta tipo="erro" className="m-2">{erro}</Alerta>}
       {leitura.erro && <Alerta tipo="aviso" className="m-2">{leitura.erro}</Alerta>}
       {!!perfil.length && (
