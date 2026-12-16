@@ -4,13 +4,13 @@ import { usePathname } from "next/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuth } from "@/auth/AuthContext";
 import { ChatPrevia, PreviaWidget } from "@/components/PreviaWidget";
-import { api } from "@/lib/api";
+import { api, ErroApi, requisicao } from "@/lib/api";
 import type { Mensagem, Usuario } from "@/lib/tipos";
 import { NovaSolicitacao } from "@/screens/cidadao";
 import { renderComNavegacao } from "@/test/navegacao";
 
 vi.mock("@/auth/AuthContext", () => ({ useAuth: vi.fn() }));
-vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: vi.fn() }));
+vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: vi.fn(), requisicao: vi.fn() }));
 
 const pergunta = "Como consultar meu protocolo?";
 const resposta = "Acesse Minhas solicitações.";
@@ -52,6 +52,7 @@ function respostaPendente() {
 beforeEach(() => {
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.mocked(api).mockReset();
+  vi.mocked(requisicao).mockReset();
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
 });
 
@@ -61,54 +62,322 @@ afterEach(() => {
   sessionStorage.clear();
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("leitura das respostas do TchapIA", () => {
-  function montarLeitura() {
+  function montarLeitura({ usuario = null, audioDisponivel = true }: { usuario?: Usuario | null; audioDisponivel?: boolean } = {}) {
     const conteudo = "### Como consultar\n- Abra **Minhas solicitações** [Fonte: Guia]\n- Entre no [Portal](https://exemplo.com)\n- Confira https://exemplo.com/ajuda.";
     sessionStorage.setItem("tchapia-visitante", JSON.stringify([mensagem("resposta", "assistente", conteudo)]));
-    const vozPortuguesa = { lang: "pt-PT", localService: true };
-    const vozBrasileira = { lang: "pt-BR", localService: true };
-    class Fala {
-      constructor(public text: string) {}
-      onend?: () => void;
-      onerror?: (e: { error: string }) => void;
+    const audios: AudioSimulado[] = [];
+    class AudioSimulado {
+      src = "";
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      play = vi.fn().mockResolvedValue(undefined);
+      pause = vi.fn();
+      load = vi.fn();
+      removeAttribute = vi.fn();
+      constructor() { audios.push(this); }
     }
-    const speak = vi.fn<(fala: Fala) => void>();
-    const cancel = vi.fn();
-    vi.stubGlobal("SpeechSynthesisUtterance", Fala);
-    vi.stubGlobal("speechSynthesis", { speak, cancel, getVoices: () => [vozPortuguesa, vozBrasileira] });
-    vi.mocked(api).mockResolvedValue({ sugestoes: [] });
-    montar(null);
-    return { speak, cancel, vozBrasileira, conteudo };
+    const criarUrl = vi.fn().mockReturnValue("blob:narracao");
+    const revogarUrl = vi.fn();
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = criarUrl;
+      static revokeObjectURL = revogarUrl;
+    });
+    vi.stubGlobal("Audio", audioDisponivel ? AudioSimulado : undefined);
+    const blob = new Blob(["audio"], { type: "audio/wav" });
+    vi.mocked(requisicao).mockResolvedValue({ blob: async () => blob } as Response);
+    vi.mocked(api).mockImplementation(async (caminho) => caminho === "/chat/conversas" ? [] : { sugestoes: [] });
+    montar(usuario);
+    return { audios, criarUrl, revogarUrl, conteudo, blob };
   }
 
-  it("lê o texto com voz brasileira, ritmo mais lento e pausas entre os itens", () => {
-    const { speak, vozBrasileira, conteudo } = montarLeitura();
+  function simularVozNavegador() {
+    class FalaSimulada {
+      lang = "";
+      rate = 1;
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: ((e: { error: string }) => void) | null = null;
+      constructor(public text: string) {}
+    }
+    const vozBrasileira = { lang: "pt-BR", localService: true };
+    const getVoices = vi.fn().mockReturnValue([
+      { lang: "en-US", localService: true },
+      { lang: "pt-PT", localService: true },
+      { lang: "pt-BR", localService: false },
+      vozBrasileira,
+    ]);
+    const speak = vi.fn<(fala: FalaSimulada) => void>();
+    const cancel = vi.fn();
+    vi.stubGlobal("SpeechSynthesisUtterance", FalaSimulada);
+    vi.stubGlobal("speechSynthesis", { speak, cancel, getVoices });
+    return { speak, cancel, getVoices, vozBrasileira };
+  }
+
+  it.each([false, true])("permite ouvir e parar a apresentação inicial (com login: %s)", async (comLogin) => {
+    montarLeitura({ usuario: comLogin ? cidadao : null });
+    const apresentacao = screen.getByText(/^Olá! Sou o TchapIA/).textContent;
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir apresentação do TchapIA" }));
+
+    expect(requisicao).toHaveBeenCalledWith("/chat/narracao", expect.objectContaining({ json: { texto: apresentacao } }));
+    expect(await screen.findByRole("button", { name: "Parar a leitura da apresentação do TchapIA" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Parar a leitura da apresentação do TchapIA" }));
+    expect(screen.getByRole("button", { name: "Ouvir apresentação do TchapIA" })).toBeVisible();
+  });
+
+  it("pede a narração ao backend sem alterar o texto exibido e reproduz o áudio recebido", async () => {
+    const { speak } = simularVozNavegador();
+    const { audios, criarUrl, conteudo, blob } = montarLeitura();
     fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
 
-    expect(speak).toHaveBeenCalledWith(expect.objectContaining({
-      text: "Como consultar. Abra Minhas solicitações. Entre no Portal. Confira link na resposta.",
-      voice: vozBrasileira,
-      lang: "pt-BR",
-      rate: 0.9,
-    }));
+    expect(screen.getByText("Gerando narração…")).toBeVisible();
+    expect(requisicao).toHaveBeenCalledWith("/chat/narracao", {
+      method: "POST",
+      json: { texto: "Como consultar. Abra Minhas solicitações. Entre no Portal. Confira link na resposta." },
+      signal: expect.any(AbortSignal),
+    });
+    expect(await screen.findByRole("button", { name: "Parar a leitura desta resposta" })).toBeVisible();
+    expect(criarUrl).toHaveBeenCalledWith(blob);
+    expect(audios[0]!.src).toBe("blob:narracao");
+    expect(audios[0]!.play).toHaveBeenCalledOnce();
+    expect(speak).not.toHaveBeenCalled();
     expect(screen.getByText((_texto, elemento) => elemento?.textContent === conteudo)).toBeVisible();
   });
 
-  it("controla a leitura atual ao parar, tocar novamente ou receber um erro", () => {
-    const { speak, cancel } = montarLeitura();
+  it("para, libera o áudio e reutiliza a última geração ao ouvir novamente", async () => {
+    const { audios, revogarUrl } = montarLeitura();
     fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+    const finalAntigo = audios[0]!.onended;
     fireEvent.click(screen.getByRole("button", { name: "Parar a leitura desta resposta" }));
-    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(audios[0]!.pause).toHaveBeenCalledOnce();
+    expect(revogarUrl).toHaveBeenCalledWith("blob:narracao");
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+
+    act(() => finalAntigo?.());
+    expect(screen.getByRole("button", { name: "Parar a leitura desta resposta" })).toBeVisible();
+    expect(requisicao).toHaveBeenCalledOnce();
+
+    act(() => audios[1]!.onended?.());
+    expect(screen.getByRole("button", { name: "Ouvir esta resposta" })).toBeVisible();
+  });
+
+  it("cancela a solicitação pendente e ignora o áudio que chegar depois", async () => {
+    const { audios, criarUrl, blob } = montarLeitura();
+    const retorno = respostaPendente();
+    vi.mocked(requisicao).mockImplementation(() => retorno.promise as Promise<Response>);
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    const signal = vi.mocked(requisicao).mock.calls[0]![1]!.signal;
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar a narração desta resposta" }));
+
+    expect(signal?.aborted).toBe(true);
+    await act(async () => retorno.concluir({ blob: async () => blob }));
+    expect(criarUrl).not.toHaveBeenCalled();
+    expect(audios[0]!.play).not.toHaveBeenCalled();
+    expect(screen.queryByText("Gerando narração…")).not.toBeInTheDocument();
+  });
+
+  it("interrompe a narração anterior ao selecionar outra resposta", async () => {
+    const { audios } = montarLeitura();
+    cleanup();
+    sessionStorage.setItem("tchapia-visitante", JSON.stringify([
+      mensagem("primeira", "assistente", "Primeira resposta."),
+      mensagem("segunda", "assistente", "Segunda resposta."),
+    ]));
+    montar(null);
+    fireEvent.click(screen.getAllByRole("button", { name: "Ouvir esta resposta" })[0]!);
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+
+    expect(audios[0]!.pause).toHaveBeenCalledOnce();
+    expect(audios[1]!.play).toHaveBeenCalledOnce();
+    expect(screen.getAllByRole("button", { name: "Parar a leitura desta resposta" })).toHaveLength(1);
+  });
+
+  it("mostra o erro do backend e permite tentar novamente", async () => {
+    montarLeitura();
+    vi.mocked(requisicao).mockRejectedValueOnce(new ErroApi(503, "narracao_indisponivel", "Narração indisponível."));
     fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
 
-    act(() => speak.mock.calls[0]![0].onend?.());
+    expect(await screen.findByText(/Narração indisponível\. A leitura alternativa não está disponível/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    expect(await screen.findByRole("button", { name: "Parar a leitura desta resposta" })).toBeVisible();
+  });
+
+  it("permite repetir o clique quando o navegador bloqueia a reprodução", async () => {
+    const { audios } = montarLeitura();
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    audios[0]!.play.mockRejectedValueOnce(new DOMException("Bloqueado", "NotAllowedError"));
+
+    expect(await screen.findByText(/O navegador bloqueou a reprodução/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    expect(await screen.findByRole("button", { name: "Parar a leitura desta resposta" })).toBeVisible();
+    expect(requisicao).toHaveBeenCalledOnce();
+  });
+
+  it("libera a narração ao fechar o chat", async () => {
+    const { audios, revogarUrl } = montarLeitura();
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+    cleanup();
+
+    expect(audios[0]!.pause).toHaveBeenCalledOnce();
+    expect(revogarUrl).toHaveBeenCalledWith("blob:narracao");
+  });
+
+  it.each([
+    new ErroApi(503, "narracao_indisponivel", "API indisponível."),
+    new ErroApi(502, "falha_narracao", "Falha no provedor."),
+    new ErroApi(429, "limite_excedido", "Muitas tentativas."),
+    new TypeError("Falha de rede"),
+  ])("usa automaticamente uma voz brasileira do navegador quando a API falha: %s", async (erro) => {
+    const { speak, vozBrasileira } = simularVozNavegador();
+    montarLeitura();
+    vi.mocked(requisicao).mockRejectedValueOnce(erro);
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+    expect(speak).toHaveBeenCalledOnce();
+    expect(speak).toHaveBeenCalledWith(expect.objectContaining({
+      text: "Como consultar. Abra Minhas solicitações. Entre no Portal. Confira link na resposta.",
+      lang: "pt-BR", rate: 0.9, voice: vozBrasileira,
+    }));
+    expect(screen.getByText("Usando a voz do navegador para esta leitura.")).toBeVisible();
+  });
+
+  it("também usa a voz alternativa para a apresentação inicial", async () => {
+    const { speak } = simularVozNavegador();
+    montarLeitura();
+    vi.mocked(requisicao).mockRejectedValueOnce(new ErroApi(503, "narracao_indisponivel", "API indisponível."));
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir apresentação do TchapIA" }));
+
+    await screen.findByRole("button", { name: "Parar a leitura da apresentação do TchapIA" });
+    expect(speak).toHaveBeenCalledWith(expect.objectContaining({ text: screen.getByText(/^Olá! Sou o TchapIA/).textContent }));
+  });
+
+  it("usa a voz alternativa quando o navegador não consegue reproduzir o arquivo recebido", async () => {
+    const { speak } = simularVozNavegador();
+    const { audios, revogarUrl } = montarLeitura();
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    audios[0]!.play.mockRejectedValueOnce(new DOMException("Formato inválido", "NotSupportedError"));
+
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+    expect(speak).toHaveBeenCalledOnce();
+    expect(revogarUrl).toHaveBeenCalledWith("blob:narracao");
+    fireEvent.click(screen.getByRole("button", { name: "Parar a leitura desta resposta" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+    expect(requisicao).toHaveBeenCalledTimes(2);
+    expect(audios[1]!.play).toHaveBeenCalledOnce();
+  });
+
+  it("interrompe a voz alternativa ao clicar em Parar e tenta a OpenAI na próxima leitura", async () => {
+    const { speak, cancel } = simularVozNavegador();
+    const { audios } = montarLeitura();
+    vi.mocked(requisicao).mockRejectedValueOnce(new TypeError("Falha de rede"));
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+    fireEvent.click(screen.getByRole("button", { name: "Parar a leitura desta resposta" }));
+
+    expect(cancel).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+    expect(requisicao).toHaveBeenCalledTimes(2);
+    expect(audios[1]!.play).toHaveBeenCalledOnce();
+    expect(speak).toHaveBeenCalledOnce();
+  });
+
+  it("usa o navegador após 30 segundos sem resposta e ignora o áudio que chegar depois", async () => {
+    const { speak } = simularVozNavegador();
+    const { audios, criarUrl, blob } = montarLeitura();
+    const retorno = respostaPendente();
+    vi.mocked(requisicao).mockImplementation(() => retorno.promise as Promise<Response>);
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    const signal = vi.mocked(requisicao).mock.calls[0]![1]!.signal;
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(signal?.aborted).toBe(true);
+    expect(speak).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "Parar a leitura desta resposta" })).toBeVisible();
 
-    act(() => speak.mock.calls[1]![0].onerror?.({ error: "language-unavailable" }));
+    await act(async () => retorno.concluir({ blob: async () => blob }));
+    expect(criarUrl).not.toHaveBeenCalled();
+    expect(audios[0]!.play).not.toHaveBeenCalled();
+  });
+
+  it("não inicia a voz alternativa se a solicitação falhar após o usuário cancelar", async () => {
+    const { speak } = simularVozNavegador();
+    montarLeitura();
+    const retorno = respostaPendente();
+    vi.mocked(requisicao).mockImplementation(() => retorno.promise as Promise<Response>);
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar a narração desta resposta" }));
+
+    await act(async () => retorno.falhar(new DOMException("Cancelado", "AbortError")));
+    expect(speak).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Ouvir esta resposta" })).toBeVisible();
+  });
+
+  it("para a voz do navegador ao trocar para a apresentação e ignora eventos da leitura antiga", async () => {
+    const { speak, cancel } = simularVozNavegador();
+    montarLeitura();
+    vi.mocked(requisicao).mockRejectedValueOnce(new TypeError("Falha de rede"));
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+    const finalAntigo = speak.mock.calls[0]![0].onend;
+
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir apresentação do TchapIA" }));
+    await screen.findByRole("button", { name: "Parar a leitura da apresentação do TchapIA" });
+    expect(cancel).toHaveBeenCalledOnce();
+    act(() => finalAntigo?.());
+    expect(screen.getByRole("button", { name: "Parar a leitura da apresentação do TchapIA" })).toBeVisible();
+  });
+
+  it("usa o navegador diretamente quando a reprodução de arquivos não está disponível", () => {
+    const { speak } = simularVozNavegador();
+    montarLeitura({ audioDisponivel: false });
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+
+    expect(speak).toHaveBeenCalledOnce();
+    expect(requisicao).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Parar a leitura desta resposta" })).toBeVisible();
+  });
+
+  it("conclui a leitura alternativa e informa quando não há voz disponível", async () => {
+    const { speak, getVoices } = simularVozNavegador();
+    getVoices.mockReturnValue([]);
+    montarLeitura();
+    vi.mocked(requisicao).mockRejectedValue(new TypeError("Falha de rede"));
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+    expect(speak).toHaveBeenCalledWith(expect.objectContaining({ lang: "pt-BR" }));
+    act(() => speak.mock.calls[0]![0].onend?.());
+    expect(screen.getByRole("button", { name: "Ouvir esta resposta" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+    act(() => speak.mock.calls[1]![0].onerror?.({ error: "voice-unavailable" }));
     expect(screen.getByText(/não encontrou uma voz em português/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Ouvir esta resposta" })).toBeVisible();
+  });
+
+  it("interrompe a voz alternativa quando o chat é fechado", async () => {
+    const { speak, cancel } = simularVozNavegador();
+    montarLeitura();
+    vi.mocked(requisicao).mockRejectedValueOnce(new TypeError("Falha de rede"));
+    fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
+    await screen.findByRole("button", { name: "Parar a leitura desta resposta" });
+    cleanup();
+
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(speak.mock.calls[0]![0].onend).toBeNull();
+    expect(speak.mock.calls[0]![0].onerror).toBeNull();
   });
 });
 
