@@ -9,6 +9,7 @@ import { useFiltrosDaUrl } from "@/lib/navegacao";
 import { consumirRascunhoDoChat } from "@/lib/navegacao-chat";
 import { NOMES_PERFIS } from "@/lib/tipos";
 import { useAuth } from "@/auth/AuthContext";
+import { AreaCidadao } from "@/auth/Protegida";
 import { ChatPrevia } from "@/components/PreviaWidget";
 import { EtapasSolicitacao, LinhaDoTempo, ListaDocumentos, SeletorArquivos, SituacaoBadge } from "@/components/dominio";
 import { Pagina } from "@/components/layout";
@@ -23,6 +24,10 @@ const chaveRegistro = (id: string) => ["registro-solicitacao", id];
 
 // ------------------------------------------------------------------ minhas solicitações
 export function MinhasSolicitacoes() {
+  return <AreaCidadao><ListaSolicitacoesCidadao /></AreaCidadao>;
+}
+
+function ListaSolicitacoesCidadao() {
   const [params, setParams] = useFiltrosDaUrl();
   const busca = params.get("busca") ?? "";
   const situacao = params.get("situacao") ?? "";
@@ -122,6 +127,10 @@ function validarCampo(c: CampoServico, v: string): string | undefined {
 }
 
 export function NovaSolicitacao() {
+  return <AreaCidadao><NovaSolicitacaoCidadao /></AreaCidadao>;
+}
+
+function NovaSolicitacaoCidadao() {
   const params = useSearchParams();
   const codigoInicial = params.get("servico") ?? "";
   const rascunho = params.get("rascunho");

@@ -222,7 +222,8 @@ function BolhaMensagem({ m, lendo, podeLer, onLer, pendente }: PropsBolha) {
 }
 
 export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean; onNavegar?: () => void }) {
-  const { usuario } = useAuth();
+  const { usuario, carregando } = useAuth();
+  const exibirSugestoesDoCidadao = !carregando && (!usuario || usuario.perfis.includes("CIDADAO"));
   const router = useRouter();
   const qc = useQueryClient();
   const [conversaId, setConversaId] = useState<string | null>(null);
@@ -266,7 +267,11 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
   }, [historicoLido, visitante]);
 
   const conversas = useQuery({ queryKey: ["conversas"], queryFn: () => api<Conversa[]>("/chat/conversas"), enabled: !!usuario });
-  const sugestoes = useQuery({ queryKey: ["sugestoes"], queryFn: () => api<{ sugestoes: string[] }>("/chat/sugestoes") });
+  const sugestoes = useQuery({
+    queryKey: ["sugestoes"],
+    queryFn: () => api<{ sugestoes: string[] }>("/chat/sugestoes"),
+    enabled: exibirSugestoesDoCidadao,
+  });
   const ativa = conversas.data?.find((c) => c.id === conversaId) ?? null;
   const mensagens = useQuery({
     queryKey: ["mensagens", conversaId],
@@ -482,7 +487,9 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
   }
 
   const lista = usuario ? (mensagens.data ?? []) : visitante;
-  const chips = lista.length === 0 ? (sugestoes.data?.sugestoes ?? []) : sugestoesResp;
+  const chips = lista.length === 0
+    ? (exibirSugestoesDoCidadao ? sugestoes.data?.sugestoes ?? [] : [])
+    : sugestoesResp;
   const preenchendo = lista.at(-1)?.intencao === "formulario";
   const enviando = pendente !== null || enviar.isPending;
   return (

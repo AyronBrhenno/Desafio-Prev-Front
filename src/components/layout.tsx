@@ -104,13 +104,13 @@ function linkAtivo(caminho: string, href: string) {
 }
 
 export function Cabecalho() {
-  const { usuario, saindo, sair } = useAuth();
+  const { usuario, carregando, saindo, sair } = useAuth();
   const caminho = usePathname();
   const [aberto, setAberto] = useState(false);
   const interno = usuario && !usuario.perfis.includes("CIDADAO");
   const links = [
     { href: "/", rotulo: "Início" },
-    { href: "/servicos", rotulo: "Serviços" },
+    ...(!interno && !carregando && !saindo ? [{ href: "/servicos", rotulo: "Serviços" }] : []),
     { href: "/assistente", rotulo: "Assistente TchapIA" },
     { href: "/ajuda", rotulo: "Ajuda" },
   ];

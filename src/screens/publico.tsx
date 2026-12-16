@@ -5,6 +5,8 @@ import { ArrowRight, BadgeCheck, Calculator, ChevronDown, ExternalLink, FileChec
 import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { inicioDoPerfil, useAuth } from "@/auth/AuthContext";
+import { AreaCidadao } from "@/auth/Protegida";
 import { RoboMascote } from "@/components/RoboMascote";
 import { Pagina } from "@/components/layout";
 import { Alerta, Badge, Button, Campo, Card, CardContent, CardDescription, CardHeader, CardTitle, Carregando, Input, Vazio, LinkButton } from "@/components/ui";
@@ -13,10 +15,11 @@ import type { Servico } from "@/lib/tipos";
 
 const ICONES: Record<string, typeof Landmark> = { MTP01: Landmark, MTP02: Calculator, MTP03: FileCheck2, MTP04: BadgeCheck, MTP05: Search };
 
-export function useServicos(busca?: string) {
+export function useServicos(busca?: string, habilitado = true) {
   return useQuery({
     queryKey: ["servicos", busca ?? ""],
     queryFn: () => api<Servico[]>(`/servicos${busca ? `?busca=${encodeURIComponent(busca)}` : ""}`),
+    enabled: habilitado,
     staleTime: 5 * 60_000,
   });
 }
@@ -53,8 +56,10 @@ function TituloCategoria({ id, children }: { id?: string; children: React.ReactN
 }
 
 export function Inicio() {
+  const { usuario, carregando, saindo } = useAuth();
+  const exibirServicos = !carregando && !saindo && (!usuario || usuario.perfis.includes("CIDADAO"));
   const [busca, setBusca] = useState("");
-  const servicos = useServicos(busca.trim());
+  const servicos = useServicos(busca.trim(), exibirServicos);
 
   return (
     <>
@@ -74,19 +79,26 @@ export function Inicio() {
             <p className="mt-5 max-w-xl text-lg text-white/85">
               Consulte serviços, registre solicitações com documentos, acompanhe seu protocolo e tire dúvidas com o TchapIA — sempre com fontes institucionais e decisão final por servidor responsável.
             </p>
-            <form role="search" className="mt-7 flex max-w-xl gap-2" onSubmit={(e) => e.preventDefault()}>
-              <label htmlFor="busca-servico" className="sr-only">Buscar serviço</label>
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-mt-suave" aria-hidden />
-                <Input id="busca-servico" value={busca} maxLength={100} onChange={(e) => setBusca(e.target.value)} placeholder="Busque um serviço: aposentadoria, simulação, averbação…" className="h-12 pl-11 text-base text-mt-texto" />
+            {exibirServicos && (<>
+              <form role="search" className="mt-7 flex max-w-xl gap-2" onSubmit={(e) => e.preventDefault()}>
+                <label htmlFor="busca-servico" className="sr-only">Buscar serviço</label>
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-mt-suave" aria-hidden />
+                  <Input id="busca-servico" value={busca} maxLength={100} onChange={(e) => setBusca(e.target.value)} placeholder="Busque um serviço: aposentadoria, simulação, averbação…" className="h-12 pl-11 text-base text-mt-texto" />
+                </div>
+                <Button type="submit" variante="destaque" tamanho="g" aria-label="Buscar">
+                  <Search className="h-5 w-5" />
+                </Button>
+              </form>
+              <div className="mt-6">
+                <LinkButton href="/servicos" variante="destaque" tamanho="g">Ver serviços</LinkButton>
               </div>
-              <Button type="submit" variante="destaque" tamanho="g" aria-label="Buscar">
-                <Search className="h-5 w-5" />
-              </Button>
-            </form>
-            <div className="mt-6">
-              <LinkButton href="/servicos" variante="destaque" tamanho="g">Ver serviços</LinkButton>
-            </div>
+            </>)}
+            {usuario?.perfis.includes("GESTOR") && (
+              <div className="mt-6">
+                <LinkButton href={inicioDoPerfil(usuario)} variante="destaque" tamanho="g">Acessar painel do gestor</LinkButton>
+              </div>
+            )}
             <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm text-white/85">
               <li className="flex items-center gap-2"><BadgeCheck className="h-4 w-4 text-mt-verde-menta" aria-hidden /> Fontes oficiais citadas</li>
               <li className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-mt-verde-menta" aria-hidden /> Revisão humana</li>
@@ -104,22 +116,22 @@ export function Inicio() {
         </div>
       </section>
 
-      <section className="bg-white" aria-labelledby="servicos-titulo">
-       <div className="mx-auto max-w-6xl px-4 py-12">
-        <div className="mb-6">
-          <TituloCategoria id="servicos-titulo">Serviços previdenciários</TituloCategoria>
-        </div>
-        {servicos.isLoading && <Carregando />}
-        {servicos.isError && <Alerta tipo="erro">Não foi possível carregar os serviços. {mensagemErro(servicos.error)}</Alerta>}
-        {servicos.data?.length === 0 && <Vazio titulo="Nenhum serviço encontrado para a busca." />}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          {servicos.data?.map((s) => <CartaoServico key={s.codigo} s={s} />)}
-        </div>
-        <div className="mt-6 text-center">
-          <LinkButton href="/servicos" variante="contorno" className="border-mt-verde-escuro text-mt-verde-escuro hover:bg-mt-verde/10">Veja todos os serviços</LinkButton>
-        </div>
-       </div>
-      </section>
+      {exibirServicos && <section className="bg-white" aria-labelledby="servicos-titulo">
+         <div className="mx-auto max-w-6xl px-4 py-12">
+          <div className="mb-6">
+            <TituloCategoria id="servicos-titulo">Serviços previdenciários</TituloCategoria>
+          </div>
+          {servicos.isLoading && <Carregando />}
+          {servicos.isError && <Alerta tipo="erro">Não foi possível carregar os serviços. {mensagemErro(servicos.error)}</Alerta>}
+          {servicos.data?.length === 0 && <Vazio titulo="Nenhum serviço encontrado para a busca." />}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            {servicos.data?.map((s) => <CartaoServico key={s.codigo} s={s} />)}
+          </div>
+          <div className="mt-6 text-center">
+            <LinkButton href="/servicos" variante="contorno" className="border-mt-verde-escuro text-mt-verde-escuro hover:bg-mt-verde/10">Veja todos os serviços</LinkButton>
+          </div>
+         </div>
+      </section>}
 
       <section className="bg-mt-fundo" aria-labelledby="orientacoes-titulo">
        <div className="mx-auto max-w-6xl px-4 py-12">
@@ -143,6 +155,10 @@ export function Inicio() {
 }
 
 export function Servicos() {
+  return <AreaCidadao publica><CatalogoServicos /></AreaCidadao>;
+}
+
+function CatalogoServicos() {
   const [busca, setBusca] = useState("");
   const q = useServicos(busca.length >= 3 ? busca : undefined);
   return (
@@ -163,6 +179,10 @@ export function Servicos() {
 }
 
 export function ServicoDetalhe() {
+  return <AreaCidadao publica><DetalhesDoServico /></AreaCidadao>;
+}
+
+function DetalhesDoServico() {
   const { codigo } = useParams<{ codigo: string }>();
   const q = useQuery({ queryKey: ["servico", codigo], queryFn: () => api<Servico>(`/servicos/${codigo}`) });
   if (q.isLoading) return <Carregando />;

@@ -2,8 +2,8 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, type ReactNode } from "react";
-import { useAuth } from "@/auth/AuthContext";
-import { Alerta, Carregando } from "@/components/ui";
+import { inicioDoPerfil, useAuth } from "@/auth/AuthContext";
+import { Alerta, Carregando, LinkButton } from "@/components/ui";
 
 function RedirecionarParaEntrar() {
   const caminho = usePathname();
@@ -40,4 +40,21 @@ export function Protegida({ permissao, children }: { permissao?: string; childre
     );
   }
   return <Suspense fallback={<Carregando />}>{children}</Suspense>;
+}
+
+export function AreaCidadao({ publica = false, children }: { publica?: boolean; children: ReactNode }) {
+  const { usuario, carregando, saindo } = useAuth();
+  if (saindo) return <Carregando texto="Encerrando sessão…" />;
+  if (carregando) return <Carregando texto="Verificando sessão…" />;
+  if (usuario && !usuario.perfis.includes("CIDADAO")) {
+    return (
+      <div className="mx-auto max-w-xl space-y-4 p-6">
+        <Alerta tipo="erro" titulo="Acesso exclusivo do cidadão">
+          Entre com uma conta de cidadão para acessar os serviços e registrar solicitações.
+        </Alerta>
+        <LinkButton href={inicioDoPerfil(usuario)}>Voltar ao painel</LinkButton>
+      </div>
+    );
+  }
+  return publica ? children : <Protegida>{children}</Protegida>;
 }

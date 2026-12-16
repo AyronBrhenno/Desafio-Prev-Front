@@ -4,7 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { getRedirectUrl, unstable_getResponseFromNextConfig } from "next/experimental/testing/server";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import MinhasSolicitacoesPage from "@/app/(portal)/(sessao)/minhas-solicitacoes/page";
+import NovaSolicitacaoPage from "@/app/(portal)/(sessao)/solicitacoes/nova/page";
 import PortalLayout from "@/app/(portal)/layout";
+import InicioPage from "@/app/(portal)/page";
+import ServicoDetalhePage from "@/app/(portal)/servicos/[codigo]/page";
 import ServicosPage from "@/app/(portal)/servicos/page";
 import AprovacoesPage from "@/app/painel/aprovacoes/page";
 import PainelLayout from "@/app/painel/layout";
@@ -114,11 +118,32 @@ describe("painel único do gestor", () => {
   });
 
   it("remove o simulador da navegação pública e encaminha o endereço antigo aos serviços", async () => {
+    vi.mocked(useAuth).mockReturnValue({ ...useAuth(), usuario: null });
     const caminho = await destino("/simulador");
     expect(caminho).toBe("/servicos");
     montar(caminho, <PortalLayout><ServicosPage /></PortalLayout>);
     expect(await screen.findByRole("heading", { name: /Serviços/i })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Simulador" })).not.toBeInTheDocument();
+  });
+
+  it("exibe o painel no início para o gestor e oculta a busca e os links de serviços", async () => {
+    montar("/", <PortalLayout><InicioPage /></PortalLayout>);
+    expect(screen.getByRole("link", { name: "Acessar painel do gestor" })).toHaveAttribute("href", "/painel/dashboard");
+    expect(screen.queryByRole("search")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /serviços/i })).not.toBeInTheDocument();
+    expect(api).not.toHaveBeenCalledWith("/servicos");
+  });
+
+  it.each([
+    ["/servicos", ServicosPage],
+    ["/servicos/MTP01", ServicoDetalhePage],
+    ["/minhas-solicitacoes", MinhasSolicitacoesPage],
+    ["/solicitacoes/nova?servico=MTP01", NovaSolicitacaoPage],
+  ])("restringe a rota %s ao cidadão", (rota, Tela) => {
+    montar(rota, <PortalLayout><Tela /></PortalLayout>);
+    expect(screen.getByText("Acesso exclusivo do cidadão")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Voltar ao painel" })).toHaveAttribute("href", "/painel/dashboard");
+    expect(screen.queryByRole("link", { name: "Nova solicitação" })).not.toBeInTheDocument();
   });
 
   it("permite abrir a aba de relatórios da central", async () => {
