@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROTOCOLO_RE, dataHora, percentual } from "./utils";
+import { PROTOCOLO_RE, dataHora, formatarTelefone, percentual } from "./utils";
 
 describe("utils", () => {
   it("valida formato de protocolo", () => {
@@ -9,6 +9,11 @@ describe("utils", () => {
   it("formata percentual e nulo", () => {
     expect(percentual(null)).toBe("—");
     expect(percentual(0.5)).toMatch(/50/);
+  });
+  it("aplica máscara a telefones fixos, celulares e números colados com código do país", () => {
+    expect(formatarTelefone("6533334444")).toBe("(65) 3333-4444");
+    expect(formatarTelefone("65999990000")).toBe("(65) 99999-0000");
+    expect(formatarTelefone("+55 (65) 99999-0000")).toBe("+55 (65) 99999-0000");
   });
 });
 

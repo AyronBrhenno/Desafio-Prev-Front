@@ -35,4 +35,22 @@ export function rotuloOpcao(v: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+export function formatarTelefone(v: string): string {
+  let digitos = v.replace(/\D/g, "");
+  const codigoPais = digitos.startsWith("55") && digitos.length > 11 ? "+55 " : "";
+  if (codigoPais) digitos = digitos.slice(2);
+  digitos = digitos.slice(0, 11);
+
+  if (digitos.length < 2) return `${codigoPais}${digitos ? `(${digitos}` : ""}`;
+  if (digitos.length === 2) return `${codigoPais}(${digitos})`;
+
+  const ddd = digitos.slice(0, 2);
+  const numero = digitos.slice(2);
+  const tamanhoPrefixo = digitos.length > 10 ? 5 : 4;
+  const formatado = numero.length > tamanhoPrefixo
+    ? `${numero.slice(0, tamanhoPrefixo)}-${numero.slice(tamanhoPrefixo)}`
+    : numero;
+  return `${codigoPais}(${ddd}) ${formatado}`;
+}
+
 export const PROTOCOLO_RE = /^MTP-\d{4}-\d{6}$/;

@@ -12,6 +12,7 @@ import { ChatPrevia } from "@/components/PreviaWidget";
 import { EtapasSolicitacao, LinhaDoTempo, ListaDocumentos, SeletorArquivos, SituacaoBadge } from "@/components/dominio";
 import { Pagina } from "@/components/layout";
 import { Alerta, Badge, Button, Campo, Card, CardContent, CardDescription, CardHeader, CardTitle, Carregando, Input, Paginacao, Select, Tabela, Td, Textarea, Th, Vazio, LinkButton } from "@/components/ui";
+import { formatarTelefone } from "@/lib/utils";
 import { useServicos } from "@/screens/publico";
 import { api, baixar, mensagemErro } from "@/lib/api";
 import type { AnexoResultado, CampoServico, Historico, Notificacao, Pagina as PaginaT, RespostaPublica, Servico, SolicitacaoDetalhe, SolicitacaoResumo } from "@/lib/tipos";
@@ -106,7 +107,15 @@ function CampoDinamico({ c, valor, erro, onChange }: { c: CampoServico; valor: s
     controle = <Textarea {...comum} onChange={(e) => onChange(e.target.value)} maxLength={2000} />;
   } else {
     const tipo = { data: "date", email: "email", telefone: "tel", numero: "number" }[c.tipo as string] ?? "text";
-    controle = <Input {...comum} type={tipo} step={c.tipo === "numero" ? "0.1" : undefined} onChange={(e) => onChange(e.target.value)} />;
+    controle = <Input
+      {...comum}
+      type={tipo}
+      inputMode={c.tipo === "telefone" ? "tel" : undefined}
+      placeholder={c.tipo === "telefone" ? "(65) 99999-9999" : undefined}
+      maxLength={c.tipo === "telefone" ? 20 : undefined}
+      step={c.tipo === "numero" ? "0.1" : undefined}
+      onChange={(e) => onChange(c.tipo === "telefone" ? formatarTelefone(e.target.value) : e.target.value)}
+    />;
   }
   return <Campo id={id} rotulo={c.rotulo} erro={erro} obrigatorio={c.obrigatorio}>{controle}</Campo>;
 }

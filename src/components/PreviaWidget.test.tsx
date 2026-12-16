@@ -78,11 +78,11 @@ describe("leitura das respostas do TchapIA", () => {
     vi.stubGlobal("speechSynthesis", { speak, cancel, getVoices: () => [vozPortuguesa, vozBrasileira] });
     vi.mocked(api).mockResolvedValue({ sugestoes: [] });
     montar(null);
-    return { speak, cancel, vozBrasileira, conteudo };
+    return { speak, cancel, vozBrasileira };
   }
 
   it("lê o texto com voz brasileira, ritmo mais lento e pausas entre os itens", () => {
-    const { speak, vozBrasileira, conteudo } = montarLeitura();
+    const { speak, vozBrasileira } = montarLeitura();
     fireEvent.click(screen.getByRole("button", { name: "Ouvir esta resposta" }));
 
     expect(speak).toHaveBeenCalledWith(expect.objectContaining({
@@ -91,7 +91,8 @@ describe("leitura das respostas do TchapIA", () => {
       lang: "pt-BR",
       rate: 0.9,
     }));
-    expect(screen.getByText((_texto, elemento) => elemento?.textContent === conteudo)).toBeVisible();
+    expect(screen.getByText("Minhas solicitações")).toHaveProperty("tagName", "STRONG");
+    expect(screen.queryByText("**Minhas solicitações**")).not.toBeInTheDocument();
   });
 
   it("controla a leitura atual ao parar, tocar novamente ou receber um erro", () => {

@@ -152,6 +152,13 @@ function criarReconhecedor(): Reconhecedor | null {
 
 type PropsBolha = { m: Mensagem; lendo: boolean; podeLer: boolean; onLer: () => void; pendente?: boolean };
 
+function renderizarDestaques(texto: string) {
+  return texto.split(/(\*\*[\s\S]+?\*\*)/g).map((parte, indice) => {
+    const destaque = /^\*\*([\s\S]+)\*\*$/.exec(parte);
+    return destaque ? <strong key={indice}>{destaque[1]}</strong> : parte;
+  });
+}
+
 function BolhaMensagem({ m, lendo, podeLer, onLer, pendente }: PropsBolha) {
   const usuario = m.papel === "usuario";
   return (
@@ -161,7 +168,7 @@ function BolhaMensagem({ m, lendo, podeLer, onLer, pendente }: PropsBolha) {
       </span>
       <div className={cn("max-w-[85%] rounded-xl px-3 py-2 text-sm", usuario ? "bg-mt-verde-escuro text-white" : "border border-mt-borda bg-white text-mt-texto")}>
         <p className="sr-only">{usuario ? "Você disse:" : "TchapIA respondeu:"}</p>
-        <p className="whitespace-pre-line">{m.conteudo}</p>
+        <p className="whitespace-pre-line">{usuario ? m.conteudo : renderizarDestaques(m.conteudo)}</p>
         {m.origem === "audio" && !pendente && <p className="mt-1 text-xs opacity-80">(transcrito de áudio)</p>}
         {!usuario && (
           <>
