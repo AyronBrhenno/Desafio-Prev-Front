@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { TituloPainel } from "@/components/layout";
 import { RoboMascote } from "@/components/RoboMascote";
-import { Alerta, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Carregando, Paginacao, Select, Tabela, Td, Th, Vazio } from "@/components/ui";
+import { Alerta, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Carregando, Paginacao, Select, Tabela, Td, Textarea, Th, Vazio } from "@/components/ui";
 import { api, mensagemErro } from "@/lib/api";
 import { dataHora, numero, percentual } from "@/lib/utils";
 import { COR, GraficoCard, TabelaSimples, dica, eixo } from "@/screens/painel-gestao";
@@ -86,6 +86,7 @@ export function RoboBancos() {
         na Resolução CMN nº 4.963/2021 e na Política de Investimentos, a lista de instituições habilitadas do Ministério da Previdência e a
         deliberação do Comitê de Investimentos.
       </Alerta>
+      <AgenteInvestimentos />
       {rodar.isError && <Alerta tipo="erro" className="mb-4">{mensagemErro(rodar.error)}</Alerta>}
       {execucao?.executando && (
         <Alerta tipo="info" className="mb-4" titulo={`O robô está consultando o Banco Central… (${segundos} s)`}>
@@ -204,6 +205,48 @@ export function RoboBancos() {
         </>
       )}
     </>
+  );
+}
+
+function AgenteInvestimentos() {
+  const [pergunta, setPergunta] = useState("");
+  const consulta = useMutation({
+    mutationFn: (texto: string) => api<{ resposta: string }>("/investimentos/perguntas", {
+      method: "POST",
+      json: { pergunta: texto },
+    }),
+  });
+
+  return (
+    <Card className="mb-5">
+      <CardHeader>
+        <CardTitle>Pergunte ao Robô de Investimento</CardTitle>
+        <CardDescription>Tire dúvidas sobre o ranking bancário, indicadores, tipos de investimento e riscos.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <form className="space-y-3" onSubmit={(evento) => {
+          evento.preventDefault();
+          const texto = pergunta.trim();
+          if (texto && !consulta.isPending) consulta.mutate(texto);
+        }}>
+          <label className="block text-sm font-semibold text-mt-azul" htmlFor="pergunta-investimentos">Sua pergunta</label>
+          <Textarea id="pergunta-investimentos" value={pergunta} onChange={(evento) => setPergunta(evento.target.value)}
+            rows={3} maxLength={2000} required placeholder="Como a nota de solidez bancária é calculada?" />
+          <Button type="submit" carregando={consulta.isPending} disabled={consulta.isPending || !pergunta.trim()}>
+            {consulta.isPending ? "Consultando…" : "Enviar pergunta"}
+          </Button>
+        </form>
+        {consulta.isError && <Alerta tipo="erro">{mensagemErro(consulta.error)}</Alerta>}
+        <div role="status">
+          {consulta.data && (
+            <div className="rounded-lg border border-mt-borda p-4 text-sm">
+              <p className="mb-2 font-semibold">{consulta.variables}</p>
+              <p className="whitespace-pre-wrap break-words">{consulta.data.resposta}</p>
+            </div>
+          )}
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 

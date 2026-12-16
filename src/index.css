@@ -169,3 +169,66 @@ html.alto-contraste .bg-mt-verde-escuro {
     transition-duration: 0.01ms !important;
   }
 }
+
+@media print {
+  @page resposta {
+    size: A4;
+    margin: 16mm;
+  }
+
+  html body:has(.resposta-impressao) {
+    page: resposta;
+    background: white;
+  }
+
+  /* O script do VLibras injeta o botão e o painel fora do layout do portal. */
+  body:has(.resposta-impressao) :is(#vlibras-access-wrapper, #vlibras-app-root, [vw]) {
+    display: none !important;
+  }
+
+  body:has(.resposta-impressao) > nextjs-portal,
+  .layout-portal:has(.resposta-impressao) > :not(main),
+  .resposta-impressao :is(.fio-luz, svg) {
+    display: none;
+  }
+
+  .layout-portal:has(.resposta-impressao) {
+    display: block;
+    min-height: 0;
+  }
+
+  .resposta-impressao {
+    overflow-wrap: anywhere;
+    orphans: 3;
+    widows: 3;
+  }
+
+  html .layout-portal .resposta-impressao,
+  html .layout-portal .resposta-impressao * {
+    background: transparent !important;
+    color: black !important;
+  }
+
+  .resposta-impressao > div,
+  .resposta-impressao > .faixa-tech > div:first-child {
+    max-width: none;
+    padding: 0;
+  }
+
+  .resposta-impressao > .faixa-tech {
+    margin-bottom: 6mm;
+    break-after: avoid;
+  }
+
+  .resposta-impressao h1 {
+    border: 0;
+    padding: 0;
+    font-size: 18pt;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  .resposta-impressao h1 + div {
+    padding-left: 0;
+  }
+}
