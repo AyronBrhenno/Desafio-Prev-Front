@@ -143,8 +143,15 @@ export function NovaSolicitacao() {
   const [chave] = useState(() => crypto.randomUUID()); // Idempotency-Key: reenvio não duplica o protocolo
   const elegiveis = (servicos.data ?? []).filter((s) => s.gera_protocolo && s.disponibilidade !== "indisponivel");
   const servico: Servico | undefined = elegiveis.find((s) => s.codigo === codigo);
-  const camposIntegrados = [...new Map((servicos.data ?? []).filter((s) => s.codigo === codigo || adicionais.includes(s.codigo))
+  const selecionados = (servicos.data ?? []).filter((s) => s.codigo === codigo || adicionais.includes(s.codigo));
+  const camposIntegrados = [...new Map(selecionados
     .flatMap((s) => s.campos).map((c) => [c.nome, c])).values()];
+  const exigeReferencia = selecionados.some((s) => s.codigo === "MTP04");
+  const referenciaDocumental = (servicos.data ?? []).find((s) => s.codigo === valores.servico_referencia);
+  const documentosObrigatorios = [...new Map(selecionados
+    .flatMap((s) => s.codigo === "MTP04" ? referenciaDocumental?.documentos_exigidos ?? [] : s.documentos_exigidos)
+    .filter((d) => d.obrigatorio && (!d.condicao || valores[String(d.condicao.campo)] === String(d.condicao.igual)))
+    .map((d) => [d.tipo, d])).values()];
 
   const criar = useMutation({
     mutationFn: async () => {
@@ -173,6 +180,8 @@ export function NovaSolicitacao() {
       const m = validarCampo(c, valores[c.nome] ?? "");
       if (m) novos[c.nome] = m;
     });
+    if (codigo === "MTP03" && arquivos.length < 3) novos.arquivos = "Envie a CTC, o requerimento de averbação e o termo de consentimento.";
+    if (codigo === "MTP04" && !arquivos.length) novos.arquivos = "Envie ao menos um documento para análise.";
     setErros(novos);
     if (!Object.keys(novos).length) criar.mutate();
   }
@@ -188,7 +197,7 @@ export function NovaSolicitacao() {
                 <option value="">Selecione…</option>
                 {elegiveis.map((s) => <option key={s.codigo} value={s.codigo}>{s.nome}</option>)}
               </Select>
-              {servico && <fieldset className="mt-4 rounded-lg border border-mt-borda p-3"><legend className="px-1 text-sm font-semibold">Necessidades adicionais (opcional)</legend><p className="mb-2 text-xs text-mt-suave">O MTPREV.AI também identifica necessidades na descrição e no áudio. Marque os serviços para informar os dados desde já.</p><div className="grid gap-2 sm:grid-cols-2">{(servicos.data ?? []).filter((s) => s.codigo !== codigo).map((s) => <label key={s.codigo} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={adicionais.includes(s.codigo)} onChange={(e) => setAdicionais((a) => e.target.checked ? [...a, s.codigo] : a.filter((c) => c !== s.codigo))} />{s.nome}</label>)}</div></fieldset>}
+              {servico && <fieldset className="mt-4 rounded-lg border border-mt-borda p-3"><legend className="px-1 text-sm font-semibold">Necessidades adicionais (opcional)</legend><p className="mb-2 text-xs text-mt-suave">Selecione os outros serviços que deseja incluir neste protocolo.</p><div className="grid gap-2 sm:grid-cols-2">{(servicos.data ?? []).filter((s) => s.codigo !== codigo).map((s) => <label key={s.codigo} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={adicionais.includes(s.codigo)} onChange={(e) => setAdicionais((a) => e.target.checked ? [...a, s.codigo] : a.filter((c) => c !== s.codigo))} />{s.nome}</label>)}</div></fieldset>}
             </Campo>
             {servico?.disponibilidade === "orientativo" && <Alerta tipo="aviso" className="mt-3">Serviço em modo orientativo: o pedido recebe orientação, mas o procedimento oficial segue os canais do MTPrev.</Alerta>}
           </CardContent>
@@ -212,16 +221,21 @@ export function NovaSolicitacao() {
               <CardHeader><CardTitle>3. Documentos</CardTitle><CardDescription>Documentos exigidos para este serviço:</CardDescription></CardHeader>
               <CardContent className="space-y-4">
                 <ul className="grid gap-1 text-sm sm:grid-cols-2">
-                  {servico.documentos_exigidos.map((d) => (
+                  {documentosObrigatorios.map((d) => (
                     <li key={d.tipo} className="flex items-center gap-2">
                       <FileText className="h-4 w-4 text-mt-verde-escuro" aria-hidden /> {d.rotulo}
                       {d.responsavel === "orgao_origem" && <Badge tom="azul">órgão de origem</Badge>}
                       {d.condicao && <Badge tom="amarelo">conforme o caso</Badge>}
                     </li>
                   ))}
-                  {!servico.documentos_exigidos.length && <li className="text-mt-suave">Nenhum documento obrigatório.</li>}
+                  {exigeReferencia && !referenciaDocumental && (
+                    <li className="text-mt-suave">Selecione o serviço de referência para ver quais documentos serão conferidos.</li>
+                  )}
+                  {!documentosObrigatorios.length && (referenciaDocumental || !exigeReferencia)
+                    && <li className="text-mt-suave">Nenhum documento obrigatório.</li>}
                 </ul>
                 <SeletorArquivos arquivos={arquivos} onChange={setArquivos} />
+                {erros.arquivos && <Alerta tipo="erro">{erros.arquivos}</Alerta>}
               </CardContent>
             </Card>
           </>
