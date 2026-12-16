@@ -113,6 +113,28 @@ describe("leitura das respostas do TchapIA", () => {
 });
 
 describe("envio no TchapIA", () => {
+  it("retoma os campos já coletados ao reabrir a conversa de visitante", async () => {
+    const estado = { servico: "MTP03", campos: { regime_origem: "INSS" }, descricao: "", adiados: [] };
+    sessionStorage.setItem("tchapia-formulario-visitante", JSON.stringify(estado));
+    vi.mocked(api).mockImplementation(async (caminho) => {
+      if (caminho === "/chat/sugestoes") return { sugestoes: [] };
+      return {
+        ...mensagem("resposta", "assistente", "Em que data terminou esse período?"),
+        intencao: "formulario", transcricao: null, acoes: [], sugestoes: ["Abrir formulário"],
+        formulario: { ...estado, campos: { ...estado.campos, periodo_inicio: "2001-03-01" } },
+      };
+    });
+    const campo = montar(null);
+    fireEvent.change(campo, { target: { value: "01/03/2001" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar mensagem" }));
+
+    expect(await screen.findByText("Em que data terminou esse período?")).toBeVisible();
+    expect(api).toHaveBeenCalledWith("/chat/publico/mensagens", expect.objectContaining({
+      json: expect.objectContaining({ conteudo: "01/03/2001", formulario: estado }),
+    }));
+    expect(screen.getByRole("button", { name: "Abrir formulário" })).toBeVisible();
+  });
+
   it("abre o formulário do serviço e preenche os campos sem enviar a solicitação", async () => {
     vi.mocked(useAuth).mockReturnValue({ usuario: cidadao, carregando: false, saindo: false, pode: () => false,
       tem: () => false, entrar: vi.fn(), sair: vi.fn(), recarregar: vi.fn() });

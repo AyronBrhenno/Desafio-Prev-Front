@@ -12,7 +12,7 @@ import type { Conversa, FonteChat, Mensagem, Troca } from "@/lib/tipos";
 import { cn, dataHora } from "@/lib/utils";
 
 const APRESENTACAO =
-  "Olá! Sou o TchapIA, assistente virtual do MTPrev Digital (protótipo acadêmico). Respondo com base em fontes institucionais e não tomo decisões sobre casos individuais. Como posso ajudar?";
+  "Olá! Sou o TchapIA. Posso tirar dúvidas sobre os serviços do MTPrev e ajudar a preencher seu formulário. O que você precisa hoje?";
 
 function prepararTextoFalado(texto: string) {
   return texto
@@ -94,6 +94,13 @@ function useLeitura() {
 }
 
 /** Resposta do chat sem login (não gravada no servidor). */
+interface FormularioChat {
+  servico: string;
+  campos: Record<string, string>;
+  descricao: string;
+  adiados: string[];
+}
+
 interface RespostaPublica {
   conteudo: string;
   transcricao: string | null;
@@ -106,9 +113,11 @@ interface RespostaPublica {
   sugestoes: string[];
   acoes: Troca["acoes"];
   navegacao?: Troca["navegacao"];
+  formulario?: FormularioChat | null;
 }
 
 const CHAVE_VISITANTE = "tchapia-visitante";
+const CHAVE_FORMULARIO = "tchapia-formulario-visitante";
 
 function lerVisitante(): Mensagem[] {
   try {
@@ -192,7 +201,6 @@ function BolhaMensagem({ m, lendo, podeLer, onLer, pendente }: PropsBolha) {
             <div className="mt-2 flex flex-wrap items-center gap-2">
               {m.encaminhada_humano && <Badge tom="amarelo">Encaminhado à equipe</Badge>}
               {m.alerta_seguranca && <Badge tom="vermelho">Solicitação recusada por segurança</Badge>}
-              {m.modo_geracao && <Badge tom="neutro">modo: {m.modo_geracao}</Badge>}
               {podeLer && (
                 <button
                   className={cn("inline-flex items-center gap-1 text-xs hover:underline", lendo ? "font-bold text-red-700" : "text-mt-azul")}
@@ -224,6 +232,7 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
   const [perfil, setPerfil] = useState<Troca["perfil"]>([]);
   const [gravando, setGravando] = useState(false);
   const [visitante, setVisitante] = useState<Mensagem[]>([]);
+  const [formulario, setFormulario] = useState<FormularioChat | null>(null);
   const [pendente, setPendente] = useState<Mensagem | null>(null);
   const [historicoLido, setHistoricoLido] = useState(false);
   const [sugestoesResp, setSugestoesResp] = useState<string[]>([]);
@@ -238,6 +247,11 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
   useEffect(() => {
     montado.current = true;
     setVisitante(lerVisitante());
+    try {
+      setFormulario(JSON.parse(sessionStorage.getItem(CHAVE_FORMULARIO) ?? "null") as FormularioChat | null);
+    } catch {
+      setFormulario(null);
+    }
     setHistoricoLido(true);
     return () => { montado.current = false; };
   }, []);
@@ -281,6 +295,16 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
 
   type Entrada = { texto?: string; audio?: Blob; origem?: "texto" | "audio"; limparCampo?: boolean };
 
+  function salvarFormulario(dados: FormularioChat | null) {
+    setFormulario(dados);
+    try {
+      if (dados) sessionStorage.setItem(CHAVE_FORMULARIO, JSON.stringify(dados));
+      else sessionStorage.removeItem(CHAVE_FORMULARIO);
+    } catch {
+      // A conversa continua em memória quando o navegador bloqueia o armazenamento.
+    }
+  }
+
   async function enviarVisitante(entrada: Entrada) {
     const origem = entrada.audio ? "audio" : (entrada.origem ?? "texto");
     const anteriores = visitante.filter((m) => m.papel === "usuario").slice(-6).map((m) => m.conteudo);
@@ -289,9 +313,10 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
       const fd = new FormData();
       fd.append("arquivo", entrada.audio, "mensagem.webm");
       anteriores.forEach((a) => fd.append("anteriores", a));
+      if (formulario) fd.append("formulario", JSON.stringify(formulario));
       r = await api<RespostaPublica>("/chat/publico/audio", { method: "POST", form: fd });
     } else {
-      r = await api<RespostaPublica>("/chat/publico/mensagens", { method: "POST", json: { conteudo: entrada.texto, origem, anteriores } });
+      r = await api<RespostaPublica>("/chat/publico/mensagens", { method: "POST", json: { conteudo: entrada.texto, origem, anteriores, formulario } });
     }
     const pergunta = msgLocal("usuario", r.transcricao ?? entrada.texto ?? "", { origem });
     const resposta = msgLocal("assistente", r.conteudo, {
@@ -306,6 +331,7 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
     setAcoes(r.acoes);
     setSugestoesResp(r.sugestoes);
     setPerfil([]); // sem login não há memória de perfil
+    salvarFormulario(r.formulario ?? null);
     return r.navegacao;
   }
 
@@ -392,6 +418,7 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
   function limparVisitante() {
     leitura.parar();
     setVisitante([]);
+    salvarFormulario(null);
     setAcoes([]);
     setSugestoesResp([]);
     setPerfil([]);
@@ -456,6 +483,7 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
 
   const lista = usuario ? (mensagens.data ?? []) : visitante;
   const chips = lista.length === 0 ? (sugestoes.data?.sugestoes ?? []) : sugestoesResp;
+  const preenchendo = lista.at(-1)?.intencao === "formulario";
   const enviando = pendente !== null || enviar.isPending;
   return (
     <div className={cn("flex flex-col", compacto ? "min-h-0 flex-1" : "h-[70vh]")}>
@@ -464,11 +492,11 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
           <span>{ativa ? `Conversa iniciada em ${dataHora(ativa.criado_em)} · expira em ${dataHora(ativa.expira_em)}` : "Nova conversa"}</span>
         ) : (
           <span>
-            Sem login: tire dúvidas gerais.{" "}
+            Tire dúvidas e prepare um formulário.{" "}
             <Link href="/entrar" className="font-bold text-mt-azul underline">
               Entre
             </Link>{" "}
-            para ver seus protocolos e usar os serviços.
+            para ver seus protocolos e enviar pedidos.
           </span>
         )}
         {!usuario && lista.length > 0 && (
@@ -501,7 +529,7 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
           {pendente && <BolhaMensagem m={pendente} lendo={false} podeLer={false} onLer={leitura.parar} pendente />}
           {enviando && (
             <li className="text-sm text-mt-suave" role="status">
-              TchapIA está consultando as fontes…
+              Preparando a resposta…
             </li>
           )}
         </ul>
@@ -531,8 +559,8 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
         </div>
       )}
       {!!chips.length && !enviando && !gravando && (
-        <div className="flex flex-wrap gap-2 px-3 pt-2" aria-label="Sugestões de perguntas">
-          {chips.slice(0, compacto ? 3 : 6).map((s) => (
+        <div className="flex flex-wrap gap-2 px-3 pt-2" aria-label="Sugestões de mensagem">
+          {(preenchendo ? chips : chips.slice(0, compacto ? 3 : 6)).map((s) => (
             <button key={s} className="rounded-full border border-mt-verde-escuro px-3 py-1 text-xs text-mt-verde-escuro hover:bg-emerald-50" onClick={() => enviarEntrada({ texto: s })}>
               {s}
             </button>
