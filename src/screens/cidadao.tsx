@@ -2,10 +2,11 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ExternalLink, FileText, MessageSquarePlus, Upload } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useParams, useSearchParams } from "next/navigation";
 import { useFiltrosDaUrl } from "@/lib/navegacao";
+import { consumirRascunhoDoChat } from "@/lib/navegacao-chat";
 import { NOMES_PERFIS } from "@/lib/tipos";
 import { useAuth } from "@/auth/AuthContext";
 import { ChatPrevia } from "@/components/PreviaWidget";
@@ -122,20 +123,48 @@ function validarCampo(c: CampoServico, v: string): string | undefined {
 
 export function NovaSolicitacao() {
   const params = useSearchParams();
+  const codigoInicial = params.get("servico") ?? "";
+  const rascunho = params.get("rascunho");
+  return <FormularioSolicitacao key={`${codigoInicial}:${rascunho ?? ""}`} codigoInicial={codigoInicial} rascunho={rascunho} />;
+}
+
+function FormularioSolicitacao({ codigoInicial, rascunho }: { codigoInicial: string; rascunho: string | null }) {
   const nav = useRouter();
   const qc = useQueryClient();
+  const { usuario } = useAuth();
   const servicos = useServicos();
-  const [codigo, setCodigo] = useState(params.get("servico") ?? "");
+  const [codigo, setCodigo] = useState(codigoInicial);
   const [valores, setValores] = useState<Record<string, string>>({});
   const [adicionais, setAdicionais] = useState<string[]>([]);
   const [descricao, setDescricao] = useState("");
   const [arquivos, setArquivos] = useState<File[]>([]);
   const [erros, setErros] = useState<Record<string, string>>({});
+  const [preenchidoPeloChat, setPreenchidoPeloChat] = useState(false);
+  const rascunhoLido = useRef(false);
   const [chave] = useState(() => crypto.randomUUID()); // Idempotency-Key: reenvio não duplica o protocolo
   const elegiveis = (servicos.data ?? []).filter((s) => s.gera_protocolo && s.disponibilidade !== "indisponivel");
   const servico: Servico | undefined = elegiveis.find((s) => s.codigo === codigo);
   const camposIntegrados = [...new Map((servicos.data ?? []).filter((s) => s.codigo === codigo || adicionais.includes(s.codigo))
     .flatMap((s) => s.campos).map((c) => [c.nome, c])).values()];
+
+  useEffect(() => {
+    if (!rascunho || !usuario || !servico || servico.codigo !== codigoInicial || rascunhoLido.current) return;
+    rascunhoLido.current = true;
+    const dados = consumirRascunhoDoChat(rascunho, servico.codigo, usuario.id);
+    if (!dados) return;
+    const valoresIniciais: Record<string, string> = {};
+    for (const campo of servico.campos) {
+      const valor = dados.campos[campo.nome];
+      if (typeof valor === "string" && valor && !validarCampo(campo, valor)
+          && (campo.tipo !== "opcao" || campo.opcoes?.includes(valor))
+          && (campo.tipo !== "booleano" || valor === "sim" || valor === "nao")) {
+        valoresIniciais[campo.nome] = valor;
+      }
+    }
+    setValores((atuais) => ({ ...valoresIniciais, ...atuais }));
+    setDescricao((atual) => atual || dados.descricao);
+    setPreenchidoPeloChat(Boolean(Object.keys(valoresIniciais).length || dados.descricao));
+  }, [codigoInicial, rascunho, servico, usuario]);
 
   const criar = useMutation({
     mutationFn: async () => {
@@ -171,11 +200,12 @@ export function NovaSolicitacao() {
   return (
     <Pagina titulo="Nova solicitação" descricao="Descreva seu pedido em linguagem natural, preencha os dados e anexe os documentos." largura="max-w-4xl">
       <form onSubmit={enviar} noValidate className="grid gap-5">
+        {preenchidoPeloChat && <Alerta tipo="info">O TchapIA preencheu dados da conversa. Confira e complete o formulário antes de enviar.</Alerta>}
         <Card>
           <CardHeader><CardTitle>1. Serviço</CardTitle></CardHeader>
           <CardContent>
             <Campo id="servico" rotulo="Serviço desejado" erro={erros.servico} obrigatorio>
-              <Select id="servico" value={codigo} onChange={(e) => { setCodigo(e.target.value); setAdicionais([]); setValores({}); setErros({}); }} aria-invalid={!!erros.servico}>
+              <Select id="servico" value={codigo} onChange={(e) => { setCodigo(e.target.value); setAdicionais([]); setValores({}); setErros({}); if (preenchidoPeloChat) { setDescricao(""); setPreenchidoPeloChat(false); } }} aria-invalid={!!erros.servico}>
                 <option value="">Selecione…</option>
                 {elegiveis.map((s) => <option key={s.codigo} value={s.codigo}>{s.nome}</option>)}
               </Select>

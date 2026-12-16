@@ -1,5 +1,6 @@
 /** @type {import("next").NextConfig} */
 const config = {
+  allowedDevOrigins: ["127.0.0.1"],
   async redirects() {
     return [
       { source: "/simulador", destination: "/servicos", permanent: false },

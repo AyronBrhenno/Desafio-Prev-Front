@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { usePathname } from "next/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuth } from "@/auth/AuthContext";
 import { ChatPrevia, PreviaWidget } from "@/components/PreviaWidget";
 import { api } from "@/lib/api";
 import type { Mensagem, Usuario } from "@/lib/tipos";
+import { NovaSolicitacao } from "@/screens/cidadao";
 import { renderComNavegacao } from "@/test/navegacao";
 
 vi.mock("@/auth/AuthContext", () => ({ useAuth: vi.fn() }));
@@ -27,7 +29,7 @@ function montar(usuario: Usuario | null, flutuante = false) {
     renderComNavegacao(<QueryClientProvider client={cache}><PreviaWidget /></QueryClientProvider>, "/");
     fireEvent.click(screen.getByRole("button", { name: "Abrir atendimento inteligente (TchapIA)" }));
   } else {
-    render(<QueryClientProvider client={cache}><ChatPrevia /></QueryClientProvider>);
+    renderComNavegacao(<QueryClientProvider client={cache}><ChatPrevia /></QueryClientProvider>, "/assistente");
   }
   return screen.getByRole("textbox", { name: "Mensagem para o TchapIA" });
 }
@@ -111,6 +113,54 @@ describe("leitura das respostas do TchapIA", () => {
 });
 
 describe("envio no TchapIA", () => {
+  it("abre o formulário do serviço e preenche os campos sem enviar a solicitação", async () => {
+    vi.mocked(useAuth).mockReturnValue({ usuario: cidadao, carregando: false, saindo: false, pode: () => false,
+      tem: () => false, entrar: vi.fn(), sair: vi.fn(), recarregar: vi.fn() });
+    const comando = "Abra o formulário de aposentadoria";
+    vi.mocked(api).mockImplementation(async (caminho, opcoes) => {
+      if (caminho === "/chat/sugestoes") return { sugestoes: [] };
+      if (caminho === "/chat/conversas") return opcoes?.method === "POST" ? conversa : [];
+      if (caminho === "/servicos") return [{
+        codigo: "MTP01", nome: "Aposentadoria", disponibilidade: "disponivel", gera_protocolo: true, documentos_exigidos: [],
+        campos: [{ nome: "email_contato", rotulo: "E-mail para contato", tipo: "email", obrigatorio: true }],
+      }];
+      if (opcoes?.method !== "POST") return [];
+      return {
+        mensagem_usuario: mensagem("usuario", "usuario", comando),
+        resposta: mensagem("resposta", "assistente", "Vou abrir o formulário."),
+        sugestoes: [], acoes: [], perfil: [],
+        navegacao: {
+          destino: "/solicitacoes/nova?servico=MTP01",
+          rascunho: { servico: "MTP01", campos: { email_contato: "cidadao@example.com" },
+            descricao: "Quero solicitar análise da minha aposentadoria." },
+        },
+      };
+    });
+    function Portal() {
+      return usePathname() === "/solicitacoes/nova" ? <NovaSolicitacao /> : <ChatPrevia />;
+    }
+    const { router } = renderComNavegacao(<QueryClientProvider client={cache}><Portal /></QueryClientProvider>, "/assistente");
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Mensagem para o TchapIA" }), { target: { value: comando } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar mensagem" }));
+
+    expect(await screen.findByRole("heading", { name: "Nova solicitação" })).toBeVisible();
+    expect(await screen.findByLabelText(/e-mail para contato/i)).toHaveValue("cidadao@example.com");
+    expect(screen.getByLabelText(/descreva sua solicitação/i)).toHaveValue("Quero solicitar análise da minha aposentadoria.");
+    expect(router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/solicitacoes\/nova\?servico=MTP01&rascunho=[\da-f-]+$/));
+    expect(vi.mocked(api).mock.calls.some(([caminho]) => caminho === "/solicitacoes")).toBe(false);
+  });
+
+  it.each(["/minhas-solicitacoes", "https://example.com"])("só navega para destinos do portal (%s)", async (destino) => {
+    vi.mocked(api).mockImplementation(async (caminho) => caminho === "/chat/sugestoes" ? { sugestoes: [] } : {
+      ...mensagem("resposta", "assistente", resposta), transcricao: null, sugestoes: [], acoes: [], navegacao: { destino },
+    });
+    const campo = montar(null);
+    enviar(campo);
+    await screen.findByText(resposta);
+    expect(window.location.pathname).toBe(destino.startsWith("/") ? destino : "/assistente");
+  });
+
   it.each([false, true])("exibe a pergunta durante o envio (com login: %s)", async (comLogin) => {
     const mensagens: Mensagem[] = [];
     const retorno = respostaPendente();

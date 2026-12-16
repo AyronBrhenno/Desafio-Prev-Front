@@ -168,12 +168,24 @@ export interface Conversa {
   expira_em: string;
 }
 
+export interface RascunhoSolicitacaoChat {
+  servico: string;
+  campos: Record<string, string>;
+  descricao: string;
+}
+
+export interface NavegacaoChat {
+  destino: string;
+  rascunho?: RascunhoSolicitacaoChat | null;
+}
+
 export interface Troca {
   mensagem_usuario: Mensagem;
   resposta: Mensagem;
   sugestoes: string[];
   acoes: { rotulo: string; link: string }[];
   perfil: { rotulo: string; valor: string }[];
+  navegacao?: NavegacaoChat | null;
 }
 
 export interface MinutaInfo {

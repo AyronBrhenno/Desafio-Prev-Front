@@ -2,11 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Brain, ExternalLink, Mic, Send, Square, Trash2, UserRound, Volume2, VolumeX, X, XCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/auth/AuthContext";
 import { RoboMascote } from "@/components/RoboMascote";
 import { Alerta, Badge, Button, LinkButton, Textarea } from "@/components/ui";
 import { api, mensagemErro } from "@/lib/api";
+import { destinoDoChat } from "@/lib/navegacao-chat";
 import type { Conversa, FonteChat, Mensagem, Troca } from "@/lib/tipos";
 import { cn, dataHora } from "@/lib/utils";
 
@@ -104,6 +105,7 @@ interface RespostaPublica {
   modo_geracao: string | null;
   sugestoes: string[];
   acoes: Troca["acoes"];
+  navegacao?: Troca["navegacao"];
 }
 
 const CHAVE_VISITANTE = "tchapia-visitante";
@@ -211,8 +213,9 @@ function BolhaMensagem({ m, lendo, podeLer, onLer, pendente }: PropsBolha) {
   );
 }
 
-export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
+export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean; onNavegar?: () => void }) {
   const { usuario } = useAuth();
+  const router = useRouter();
   const qc = useQueryClient();
   const [conversaId, setConversaId] = useState<string | null>(null);
   const [texto, setTexto] = useState("");
@@ -229,15 +232,23 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
   const ditado = useRef("");
   const envioEmAndamento = useRef(false);
   const fim = useRef<HTMLDivElement>(null);
+  const montado = useRef(false);
   const leitura = useLeitura();
 
   useEffect(() => {
+    montado.current = true;
     setVisitante(lerVisitante());
     setHistoricoLido(true);
+    return () => { montado.current = false; };
   }, []);
 
   useEffect(() => {
-    if (historicoLido) sessionStorage.setItem(CHAVE_VISITANTE, JSON.stringify(visitante.slice(-40)));
+    if (!historicoLido) return;
+    try {
+      sessionStorage.setItem(CHAVE_VISITANTE, JSON.stringify(visitante.slice(-40)));
+    } catch {
+      // A conversa pode continuar em memória quando o armazenamento estiver bloqueado.
+    }
   }, [historicoLido, visitante]);
 
   const conversas = useQuery({ queryKey: ["conversas"], queryFn: () => api<Conversa[]>("/chat/conversas"), enabled: !!usuario });
@@ -270,7 +281,7 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
 
   type Entrada = { texto?: string; audio?: Blob; origem?: "texto" | "audio"; limparCampo?: boolean };
 
-  async function enviarVisitante(entrada: Entrada): Promise<void> {
+  async function enviarVisitante(entrada: Entrada) {
     const origem = entrada.audio ? "audio" : (entrada.origem ?? "texto");
     const anteriores = visitante.filter((m) => m.papel === "usuario").slice(-6).map((m) => m.conteudo);
     let r: RespostaPublica;
@@ -295,11 +306,13 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
     setAcoes(r.acoes);
     setSugestoesResp(r.sugestoes);
     setPerfil([]); // sem login não há memória de perfil
+    return r.navegacao;
   }
 
   const enviar = useMutation({
     mutationFn: async (entrada: Entrada) => {
-      if (!usuario) return enviarVisitante(entrada);
+      const origem = window.location.href;
+      if (!usuario) return { navegacao: await enviarVisitante(entrada), origem, usuarioId: null };
       const id = await garantirConversa();
       let t: Troca;
       if (entrada.audio) {
@@ -319,6 +332,14 @@ export function ChatPrevia({ compacto = false }: { compacto?: boolean }) {
         return [...historico, ...novas];
       });
       void qc.invalidateQueries({ queryKey: chaveMensagens, exact: true });
+      return { navegacao: t.navegacao, origem, usuarioId: usuario.id };
+    },
+    onSuccess: ({ navegacao, origem, usuarioId }) => {
+      if (!navegacao || !montado.current || window.location.href !== origem || (usuario?.id ?? null) !== usuarioId) return;
+      const destino = destinoDoChat(navegacao, usuarioId);
+      if (!destino) return;
+      router.push(destino);
+      onNavegar?.();
     },
     onError: (e, entrada) => {
       setErro(mensagemErro(e));
@@ -613,7 +634,7 @@ export function PreviaWidget() {
               <X className="h-4 w-4" />
             </button>
           </header>
-          <ChatPrevia compacto />
+          <ChatPrevia compacto onNavegar={() => setAberto(false)} />
         </section>
       )}
       <div className="group flex items-end justify-end gap-2">
