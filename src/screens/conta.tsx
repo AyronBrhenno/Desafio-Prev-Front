@@ -11,6 +11,7 @@ import { inicioDoPerfil, useAuth } from "@/auth/AuthContext";
 import { Pagina } from "@/components/layout";
 import { Alerta, Button, Campo, Card, CardContent, Input } from "@/components/ui";
 import { api, mensagemErro } from "@/lib/api";
+import { lerEncaminhamentoPendente } from "@/lib/encaminhamento-chat";
 import { caminhoInterno } from "@/lib/navegacao";
 
 const senhaForte = z
@@ -33,7 +34,8 @@ export function Entrar() {
     setErro(null);
     try {
       const u = await entrar(d.email, d.senha);
-      nav.replace(caminhoInterno(proximo, window.location.origin) ?? inicioDoPerfil(u));
+      const destino = u.perfis.includes("CIDADAO") && lerEncaminhamentoPendente() ? "/assistente" : inicioDoPerfil(u);
+      nav.replace(caminhoInterno(proximo, window.location.origin) ?? destino);
     } catch (e) {
       setErro(mensagemErro(e));
     }
@@ -86,7 +88,7 @@ export function Cadastro() {
       await api("/auth/cadastro", { method: "POST", json: { nome: d.nome, email: d.email, senha: d.senha, aceite_privacidade: d.aceite_privacidade } });
       await entrar(d.email, d.senha);
     },
-    onSuccess: () => nav.push("/minhas-solicitacoes"),
+    onSuccess: () => nav.push(lerEncaminhamentoPendente() ? "/assistente" : "/minhas-solicitacoes"),
   });
   const e = f.formState.errors;
   return (

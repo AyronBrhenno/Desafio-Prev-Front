@@ -10,6 +10,7 @@ export function EditarMinuta({ solicitacaoId, minuta, retificacao = false }: { s
   const qc = useQueryClient();
   const [aberto, setAberto] = useState(false);
   const [texto, setTexto] = useState(minuta.minuta_texto);
+  const rotulo = retificacao ? "Retificar resposta" : minuta.minuta_texto ? "Editar resposta" : "Redigir resposta";
   const [just, setJust] = useState("");
   const m = useMutation({
     mutationFn: () => api(`/revisoes/individuais/${solicitacaoId}/minuta`, { method: "POST", json: { minuta_texto: texto, versao_base: minuta.versao, justificativa: just } }),
@@ -23,9 +24,9 @@ export function EditarMinuta({ solicitacaoId, minuta, retificacao = false }: { s
   }
   return (
     <>
-      <Button variante="contorno" aria-haspopup="dialog" onClick={() => abrir(true)}><Pencil className="h-4 w-4" aria-hidden />{retificacao ? "Retificar resposta" : "Editar resposta"}</Button>
+      <Button variante="contorno" aria-haspopup="dialog" onClick={() => abrir(true)}><Pencil className="h-4 w-4" aria-hidden />{rotulo}</Button>
       <Dialog aberto={aberto} onFechar={() => abrir(false)} largura="md"
-        titulo={retificacao ? "Retificar resposta enviada" : "Editar resposta ao cidadão"}
+        titulo={retificacao ? "Retificar resposta enviada" : `${rotulo} ao cidadão`}
         descricao="Ao salvar, uma nova versão será criada e precisará da aprovação do gestor."
       >
         <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (!m.isPending) m.mutate(); }}>
