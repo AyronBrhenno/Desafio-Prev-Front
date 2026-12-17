@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { usePathname } from "next/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuth } from "@/auth/AuthContext";
@@ -413,7 +414,10 @@ describe("envio no TchapIA", () => {
       if (caminho === "/chat/conversas") return opcoes?.method === "POST" ? conversa : [];
       if (caminho === "/servicos") return [{
         codigo: "MTP01", nome: "Aposentadoria", disponibilidade: "disponivel", gera_protocolo: true, documentos_exigidos: [],
-        campos: [{ nome: "email_contato", rotulo: "E-mail para contato", tipo: "email", obrigatorio: true }],
+        campos: [
+          { nome: "email_contato", rotulo: "E-mail para contato", tipo: "email", obrigatorio: true },
+          { nome: "telefone_contato", rotulo: "Telefone para contato", tipo: "telefone", obrigatorio: true },
+        ],
       }];
       if (opcoes?.method !== "POST") return [];
       return {
@@ -422,7 +426,7 @@ describe("envio no TchapIA", () => {
         sugestoes: [], acoes: [], perfil: [],
         navegacao: {
           destino: "/solicitacoes/nova?servico=MTP01",
-          rascunho: { servico: "MTP01", campos: { email_contato: "cidadao@example.com" },
+          rascunho: { servico: "MTP01", campos: { email_contato: "cidadao@example.com", telefone_contato: "6530000000" },
             descricao: "Quero solicitar análise da minha aposentadoria." },
         },
       };
@@ -437,6 +441,17 @@ describe("envio no TchapIA", () => {
 
     expect(await screen.findByRole("heading", { name: "Nova solicitação" })).toBeVisible();
     expect(await screen.findByLabelText(/e-mail para contato/i)).toHaveValue("cidadao@example.com");
+    const telefone = screen.getByLabelText(/telefone para contato/i);
+    expect(telefone).toHaveValue("(65) 3000-0000");
+    const interacao = userEvent.setup();
+    await interacao.clear(telefone);
+    await interacao.type(telefone, "65900000000");
+    expect(telefone).toHaveValue("(65) 90000-0000");
+    await interacao.keyboard("{Backspace}");
+    expect(telefone).toHaveValue("(65) 9000-0000");
+    await interacao.clear(telefone);
+    await interacao.paste("+55 (65) 90000-0000");
+    expect(telefone).toHaveValue("+55 (65) 90000-0000");
     expect(screen.getByLabelText(/descreva sua solicitação/i)).toHaveValue("Quero solicitar análise da minha aposentadoria.");
     expect(router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/solicitacoes\/nova\?servico=MTP01&rascunho=[\da-f-]+$/));
     expect(vi.mocked(api).mock.calls.some(([caminho]) => caminho === "/solicitacoes")).toBe(false);
