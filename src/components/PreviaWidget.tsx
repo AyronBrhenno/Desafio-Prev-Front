@@ -7,6 +7,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { RoboMascote } from "@/components/RoboMascote";
 import { Alerta, Badge, Button, LinkButton, Textarea } from "@/components/ui";
 import { api, ErroApi, mensagemErro, requisicao } from "@/lib/api";
+import { lerEncaminhamentoPendente, salvarEncaminhamentoPendente } from "@/lib/encaminhamento-chat";
 import { destinoDoChat } from "@/lib/navegacao-chat";
 import type { Conversa, FonteChat, Mensagem, Troca } from "@/lib/tipos";
 import { cn, dataHora } from "@/lib/utils";
@@ -243,7 +244,10 @@ interface RespostaPublica {
   acoes: Troca["acoes"];
   navegacao?: Troca["navegacao"];
   formulario?: FormularioChat | null;
+  retomada_encaminhamento?: string | null;
 }
+
+type Encaminhamento = { conversa_id: string; solicitacao_id: string; protocolo: string };
 
 const CHAVE_VISITANTE = "tchapia-visitante";
 const CHAVE_FORMULARIO = "tchapia-formulario-visitante";
@@ -383,6 +387,7 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
   const [gravando, setGravando] = useState(false);
   const [visitante, setVisitante] = useState<Mensagem[]>([]);
   const [formulario, setFormulario] = useState<FormularioChat | null>(null);
+  const [retomada, setRetomada] = useState<string | null>(null);
   const [pendente, setPendente] = useState<Mensagem | null>(null);
   const [historicoLido, setHistoricoLido] = useState(false);
   const [sugestoesResp, setSugestoesResp] = useState<string[]>([]);
@@ -390,6 +395,7 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
   const reconhecedor = useRef<Reconhecedor | null>(null);
   const ditado = useRef("");
   const envioEmAndamento = useRef(false);
+  const tentativaRetomada = useRef<string | null>(null);
   const fim = useRef<HTMLDivElement>(null);
   const montado = useRef(false);
   const leitura = useLeitura();
@@ -397,6 +403,7 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
   useEffect(() => {
     montado.current = true;
     setVisitante(lerVisitante());
+    setRetomada(lerEncaminhamentoPendente());
     try {
       setFormulario(JSON.parse(sessionStorage.getItem(CHAVE_FORMULARIO) ?? "null") as FormularioChat | null);
     } catch {
@@ -414,6 +421,26 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
       // A conversa pode continuar em memória quando o armazenamento estiver bloqueado.
     }
   }, [historicoLido, visitante]);
+
+  const { mutate: retomar, isPending: retomando, error: erroRetomada, reset: reiniciarRetomada } = useMutation({
+    mutationFn: (token: string) => api<Encaminhamento>("/chat/encaminhamentos/retomar", { method: "POST", json: { token } }),
+    onSuccess: (r, token) => {
+      if (lerEncaminhamentoPendente() === token) salvarEncaminhamentoPendente(null);
+      setRetomada(null);
+      setVisitante([]);
+      salvarFormulario(null);
+      setConversaId(r.conversa_id);
+      setAcoes([{ rotulo: `Acompanhar ${r.protocolo}`, link: `/solicitacoes/${r.solicitacao_id}` }]);
+      void qc.invalidateQueries({ queryKey: ["conversas"] });
+    },
+  });
+
+  const cidadao = usuario?.perfis.includes("CIDADAO");
+  useEffect(() => {
+    if (compacto || carregando || !cidadao || !retomada || tentativaRetomada.current === retomada) return;
+    tentativaRetomada.current = retomada;
+    retomar(retomada);
+  }, [compacto, carregando, cidadao, retomada, retomar]);
 
   const conversas = useQuery({ queryKey: ["conversas"], queryFn: () => api<Conversa[]>("/chat/conversas"), enabled: !!usuario });
   const sugestoes = useQuery({
@@ -482,7 +509,17 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
       modo_geracao: r.modo_geracao,
     });
     setVisitante((v) => [...v, pergunta, resposta]);
-    setAcoes(r.acoes);
+    if (r.retomada_encaminhamento) {
+      if (salvarEncaminhamentoPendente(r.retomada_encaminhamento)) {
+        setRetomada(r.retomada_encaminhamento);
+        setAcoes([]);
+      } else {
+        setAcoes(r.acoes);
+        setErro("O navegador bloqueou a retomada automática. Entre na sua conta e envie a pergunta novamente.");
+      }
+    } else {
+      setAcoes(r.acoes);
+    }
     setSugestoesResp(r.sugestoes);
     setPerfil([]); // sem login não há memória de perfil
     salvarFormulario(r.formulario ?? null);
@@ -532,7 +569,7 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
   });
 
   function enviarEntrada(entrada: Entrada) {
-    if (envioEmAndamento.current || encerrar.isPending || excluir.isPending) return;
+    if (envioEmAndamento.current || retomando || encerrar.isPending || excluir.isPending) return;
     envioEmAndamento.current = true;
     setErro(null);
     setPendente(msgLocal("usuario", entrada.texto ?? "Mensagem de áudio enviada", {
@@ -571,6 +608,8 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
 
   function limparVisitante() {
     leitura.parar();
+    salvarEncaminhamentoPendente(null);
+    setRetomada(null);
     setVisitante([]);
     salvarFormulario(null);
     setAcoes([]);
@@ -640,7 +679,7 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
     ? (exibirSugestoesDoCidadao ? sugestoes.data?.sugestoes ?? [] : [])
     : sugestoesResp;
   const preenchendo = lista.at(-1)?.intencao === "formulario";
-  const enviando = pendente !== null || enviar.isPending;
+  const enviando = pendente !== null || enviar.isPending || retomando;
   return (
     <div className={cn("flex flex-col", compacto ? "min-h-0 flex-1" : "h-[70vh]")}>
       <div className="flex items-center justify-between gap-2 border-b border-mt-borda px-3 py-2 text-xs text-mt-suave">
@@ -721,6 +760,24 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
               </li>
             ))}
           </ul>
+        </div>
+      )}
+      {retomando && <p className="px-3 pt-2 text-sm" role="status">Registrando o atendimento humano…</p>}
+      {retomada && !usuario && !carregando && (
+        <div className="flex flex-wrap gap-2 px-3 pt-2">
+          <LinkButton href="/entrar?proximo=%2Fassistente" variante="contorno" tamanho="p">Entrar para encaminhar</LinkButton>
+          <LinkButton href="/cadastro" variante="contorno" tamanho="p">Criar conta</LinkButton>
+        </div>
+      )}
+      {retomada && usuario && (erroRetomada || !cidadao) && (
+        <div className="space-y-2 px-3 pt-2">
+          <Alerta tipo="aviso">{erroRetomada ? mensagemErro(erroRetomada) : "Use uma conta de cidadão para registrar este atendimento."}</Alerta>
+          {cidadao && <Button tamanho="p" variante="contorno" onClick={() => retomar(retomada)}>Tentar novamente</Button>}
+          <Button tamanho="p" variante="fantasma" onClick={() => {
+            salvarEncaminhamentoPendente(null);
+            setRetomada(null);
+            reiniciarRetomada();
+          }}>Descartar encaminhamento</Button>
         </div>
       )}
       {!!acoes.length && (

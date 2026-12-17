@@ -66,6 +66,32 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("retoma o atendimento após o login e mostra o link do protocolo", async () => {
+  const protocolo = "MTP-2026-000042";
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url === "/chat/publico/mensagens") return {
+      conteudo: "Entre com sua conta para registrar a conversa.",
+      retomada_encaminhamento: "token-assinado",
+      acoes: [], sugestoes: [],
+    };
+    if (url === "/chat/encaminhamentos/retomar") return {
+      conversa_id: conversa.id, solicitacao_id: "pedido-chat", protocolo,
+    };
+    if (url === "/chat/conversas") return [conversa];
+    if (url.endsWith("/mensagens")) return [mensagem("confirmacao", "assistente", `Protocolo ${protocolo}`)];
+    return { sugestoes: [] };
+  });
+
+  enviar(montar(null));
+  expect(await screen.findByRole("link", { name: "Entrar para encaminhar" })).toHaveAttribute("href", "/entrar?proximo=%2Fassistente");
+  cleanup();
+  montar(cidadao);
+
+  expect(await screen.findByRole("link", { name: `Acompanhar ${protocolo}` })).toHaveAttribute("href", "/solicitacoes/pedido-chat");
+  expect(api).toHaveBeenCalledWith("/chat/encaminhamentos/retomar", { method: "POST", json: { token: "token-assinado" } });
+  expect(sessionStorage.getItem("tchapia-encaminhamento-pendente")).toBeNull();
+});
+
 describe("leitura das respostas do TchapIA", () => {
   function montarLeitura({ usuario = null, audioDisponivel = true }: { usuario?: Usuario | null; audioDisponivel?: boolean } = {}) {
     const conteudo = "### Como consultar\n- Abra **Minhas solicitações** [Fonte: Guia]\n- Entre no [Portal](https://exemplo.com)\n- Confira https://exemplo.com/ajuda.";

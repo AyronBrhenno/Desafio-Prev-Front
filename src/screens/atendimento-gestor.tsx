@@ -59,6 +59,7 @@ export function PedidoGestor() {
   const a = q.data;
   const s = a.solicitacao;
   const atual = a.minutas.find((m) => m.id === a.minuta_vigente?.id);
+  const veioDoChat = atual?.modelo === "encaminhamento_chat";
   const base = a.minutas.find((m) => String(m.versao) === comparar && m.id !== atual?.id);
   const pendencias = s.pendencias.filter((p) => p.situacao === "aberta");
   return <>
@@ -77,7 +78,7 @@ export function PedidoGestor() {
     {acao.isSuccess && <Alerta tipo="sucesso" className="mb-4">{acao.variables === "reprocessar" ? "Reprocessamento solicitado. Acompanhe a atualização deste pedido." : "Você assumiu o acompanhamento deste pedido."}</Alerta>}
     <div className="grid gap-5 xl:grid-cols-3">
       <div className="min-w-0 space-y-5 xl:col-span-2">
-        <Card><CardHeader><CardTitle>Pedido do cidadão</CardTitle><CardDescription>{s.solicitante_nome ?? "Cidadão"} · registrado em {dataHora(s.criado_em)}</CardDescription></CardHeader><CardContent className="space-y-3 text-sm">
+        <Card><CardHeader><CardTitle>{veioDoChat ? "Registro da conversa com o TchapIA" : "Pedido do cidadão"}</CardTitle><CardDescription>{s.solicitante_nome ?? "Cidadão"} · registrado em {dataHora(s.criado_em)}</CardDescription></CardHeader><CardContent className="space-y-3 text-sm">
           <p className="whitespace-pre-line">{s.descricao}</p>
           <p className="text-mt-suave">Gestor responsável: {s.responsavel_nome ?? "Ainda não definido"} · {s.documentos.length} documento(s) enviado(s)</p>
           {s.possivel_duplicata && <Alerta tipo="aviso">Há um pedido semelhante. Confira os dados antes de aprovar para evitar respostas duplicadas.</Alerta>}
@@ -90,7 +91,7 @@ export function PedidoGestor() {
             rotulo: "Resposta",
             conteudo: (
               !atual ? <Vazio titulo="A resposta ainda está sendo preparada.">{a.acoes.orientacao}</Vazio> : <Card>
-                <CardHeader><div className="flex flex-wrap items-center justify-between gap-3"><div><CardTitle>Resposta ao cidadão</CardTitle><CardDescription>Versão {atual.versao} · preparada por {autoriaMinuta(atual.autoria)}</CardDescription></div>{a.acoes.editar_minuta && <EditarMinuta key={atual.id} solicitacaoId={s.id} minuta={atual} retificacao={s.resposta_disponivel} />}</div></CardHeader>
+                <CardHeader><div className="flex flex-wrap items-center justify-between gap-3"><div><CardTitle>Resposta ao cidadão</CardTitle><CardDescription>{atual.minuta_texto ? `Versão ${atual.versao} · preparada por ${autoriaMinuta(atual.autoria)}` : "Aguardando redação pelo gestor"}</CardDescription></div>{a.acoes.editar_minuta && <EditarMinuta key={atual.id} solicitacaoId={s.id} minuta={atual} retificacao={s.resposta_disponivel} />}</div></CardHeader>
                 <CardContent className="space-y-4">
                   {a.minutas.length > 1 && <label className="flex flex-wrap items-center gap-2 text-sm">Comparar a versão atual com<Select className="h-9 w-44" aria-label="Versão para comparação" value={base ? comparar : ""} onChange={(e) => setComparar(e.target.value)}><option value="">Sem comparação</option>{a.minutas.filter((m) => m.id !== atual.id).map((m) => <option key={m.id} value={m.versao}>Versão {m.versao}</option>)}</Select></label>}
                   {base ? <><Alerta tipo="info">Comparação entre as versões {base.versao} e {atual.versao}. A decisão será registrada sobre a versão atual, {atual.versao}.</Alerta><Diff antes={base.minuta_texto} depois={atual.minuta_texto} /></> : <div className="whitespace-pre-line text-sm leading-relaxed">{atual.minuta_texto}</div>}
