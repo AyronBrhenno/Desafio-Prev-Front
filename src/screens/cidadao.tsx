@@ -91,6 +91,20 @@ function ListaSolicitacoesCidadao() {
 }
 
 // ------------------------------------------------------------------ nova solicitação
+function formatarTelefone(valor: string): string {
+  const digitos = valor.replace(/\D/g, "");
+  const comDdiBrasil = digitos.startsWith("55") && (digitos.length === 12 || digitos.length === 13);
+  const numero = comDdiBrasil ? digitos.slice(2) : digitos;
+  if (numero.length <= 2 || numero.length > 11) return valor;
+
+  const ddd = numero.slice(0, 2);
+  const assinante = numero.slice(2);
+  const antesDoHifen = assinante.length === 9 ? 5 : 4;
+  const final = assinante.slice(antesDoHifen);
+  const prefixo = comDdiBrasil ? "+55 " : "";
+  return `${prefixo}(${ddd}) ${assinante.slice(0, antesDoHifen)}${final ? `-${final}` : ""}`;
+}
+
 function CampoDinamico({ c, valor, erro, onChange }: { c: CampoServico; valor: string; erro?: string | undefined; onChange: (v: string) => void }) {
   const id = `campo-${c.nome}`;
   const comum = { id, value: valor, "aria-invalid": !!erro, "aria-describedby": erro ? `${id}-erro` : undefined };
@@ -110,8 +124,19 @@ function CampoDinamico({ c, valor, erro, onChange }: { c: CampoServico; valor: s
     );
   } else if (c.tipo === "texto_longo") {
     controle = <Textarea {...comum} onChange={(e) => onChange(e.target.value)} maxLength={2000} />;
+  } else if (c.tipo === "telefone") {
+    controle = (
+      <Input
+        {...comum}
+        type="tel"
+        autoComplete="tel"
+        placeholder="(65) 90000-0000"
+        value={formatarTelefone(valor)}
+        onChange={(e) => onChange(e.currentTarget.value.replace(/\D/g, ""))}
+      />
+    );
   } else {
-    const tipo = { data: "date", email: "email", telefone: "tel", numero: "number" }[c.tipo as string] ?? "text";
+    const tipo = { data: "date", email: "email", numero: "number" }[c.tipo as string] ?? "text";
     controle = <Input {...comum} type={tipo} step={c.tipo === "numero" ? "0.1" : undefined} onChange={(e) => onChange(e.target.value)} />;
   }
   return <Campo id={id} rotulo={c.rotulo} erro={erro} obrigatorio={c.obrigatorio}>{controle}</Campo>;
@@ -169,7 +194,7 @@ function FormularioSolicitacao({ codigoInicial, rascunho }: { codigoInicial: str
       if (typeof valor === "string" && valor && !validarCampo(campo, valor)
           && (campo.tipo !== "opcao" || campo.opcoes?.includes(valor))
           && (campo.tipo !== "booleano" || valor === "sim" || valor === "nao")) {
-        valoresIniciais[campo.nome] = valor;
+        valoresIniciais[campo.nome] = campo.tipo === "telefone" ? valor.replace(/\D/g, "") : valor;
       }
     }
     setValores((atuais) => ({ ...valoresIniciais, ...atuais }));

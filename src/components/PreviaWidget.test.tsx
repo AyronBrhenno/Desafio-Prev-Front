@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { usePathname } from "next/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuth } from "@/auth/AuthContext";
@@ -63,6 +64,32 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+it("retoma o atendimento após o login e mostra o link do protocolo", async () => {
+  const protocolo = "MTP-2026-000042";
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url === "/chat/publico/mensagens") return {
+      conteudo: "Entre com sua conta para registrar a conversa.",
+      retomada_encaminhamento: "token-assinado",
+      acoes: [], sugestoes: [],
+    };
+    if (url === "/chat/encaminhamentos/retomar") return {
+      conversa_id: conversa.id, solicitacao_id: "pedido-chat", protocolo,
+    };
+    if (url === "/chat/conversas") return [conversa];
+    if (url.endsWith("/mensagens")) return [mensagem("confirmacao", "assistente", `Protocolo ${protocolo}`)];
+    return { sugestoes: [] };
+  });
+
+  enviar(montar(null));
+  expect(await screen.findByRole("link", { name: "Entrar para encaminhar" })).toHaveAttribute("href", "/entrar?proximo=%2Fassistente");
+  cleanup();
+  montar(cidadao);
+
+  expect(await screen.findByRole("link", { name: `Acompanhar ${protocolo}` })).toHaveAttribute("href", "/solicitacoes/pedido-chat");
+  expect(api).toHaveBeenCalledWith("/chat/encaminhamentos/retomar", { method: "POST", json: { token: "token-assinado" } });
+  expect(sessionStorage.getItem("tchapia-encaminhamento-pendente")).toBeNull();
 });
 
 describe("leitura das respostas do TchapIA", () => {
@@ -413,7 +440,10 @@ describe("envio no TchapIA", () => {
       if (caminho === "/chat/conversas") return opcoes?.method === "POST" ? conversa : [];
       if (caminho === "/servicos") return [{
         codigo: "MTP01", nome: "Aposentadoria", disponibilidade: "disponivel", gera_protocolo: true, documentos_exigidos: [],
-        campos: [{ nome: "email_contato", rotulo: "E-mail para contato", tipo: "email", obrigatorio: true }],
+        campos: [
+          { nome: "email_contato", rotulo: "E-mail para contato", tipo: "email", obrigatorio: true },
+          { nome: "telefone_contato", rotulo: "Telefone para contato", tipo: "telefone", obrigatorio: true },
+        ],
       }];
       if (opcoes?.method !== "POST") return [];
       return {
@@ -422,7 +452,7 @@ describe("envio no TchapIA", () => {
         sugestoes: [], acoes: [], perfil: [],
         navegacao: {
           destino: "/solicitacoes/nova?servico=MTP01",
-          rascunho: { servico: "MTP01", campos: { email_contato: "cidadao@example.com" },
+          rascunho: { servico: "MTP01", campos: { email_contato: "cidadao@example.com", telefone_contato: "6530000000" },
             descricao: "Quero solicitar análise da minha aposentadoria." },
         },
       };
@@ -437,6 +467,17 @@ describe("envio no TchapIA", () => {
 
     expect(await screen.findByRole("heading", { name: "Nova solicitação" })).toBeVisible();
     expect(await screen.findByLabelText(/e-mail para contato/i)).toHaveValue("cidadao@example.com");
+    const telefone = screen.getByLabelText(/telefone para contato/i);
+    expect(telefone).toHaveValue("(65) 3000-0000");
+    const interacao = userEvent.setup();
+    await interacao.clear(telefone);
+    await interacao.type(telefone, "65900000000");
+    expect(telefone).toHaveValue("(65) 90000-0000");
+    await interacao.keyboard("{Backspace}");
+    expect(telefone).toHaveValue("(65) 9000-0000");
+    await interacao.clear(telefone);
+    await interacao.paste("+55 (65) 90000-0000");
+    expect(telefone).toHaveValue("+55 (65) 90000-0000");
     expect(screen.getByLabelText(/descreva sua solicitação/i)).toHaveValue("Quero solicitar análise da minha aposentadoria.");
     expect(router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/solicitacoes\/nova\?servico=MTP01&rascunho=[\da-f-]+$/));
     expect(vi.mocked(api).mock.calls.some(([caminho]) => caminho === "/solicitacoes")).toBe(false);
