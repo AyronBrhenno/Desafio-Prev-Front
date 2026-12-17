@@ -9,7 +9,7 @@ import { inicioDoPerfil, useAuth } from "@/auth/AuthContext";
 import { AreaCidadao } from "@/auth/Protegida";
 import { RoboMascote } from "@/components/RoboMascote";
 import { Pagina } from "@/components/layout";
-import { Alerta, Badge, Button, Campo, Card, CardContent, CardDescription, CardHeader, CardTitle, Carregando, Input, Vazio, LinkButton } from "@/components/ui";
+import { Alerta, Badge, Campo, Card, CardContent, CardDescription, CardHeader, CardTitle, Carregando, Input, Vazio, LinkButton } from "@/components/ui";
 import { api, mensagemErro } from "@/lib/api";
 import type { Servico } from "@/lib/tipos";
 
@@ -58,8 +58,7 @@ function TituloCategoria({ id, children }: { id?: string; children: React.ReactN
 export function Inicio() {
   const { usuario, carregando, saindo } = useAuth();
   const exibirServicos = !carregando && !saindo && (!usuario || usuario.perfis.includes("CIDADAO"));
-  const [busca, setBusca] = useState("");
-  const servicos = useServicos(busca.trim(), exibirServicos);
+  const servicos = useServicos(undefined, exibirServicos);
 
   return (
     <>
@@ -79,21 +78,11 @@ export function Inicio() {
             <p className="mt-5 max-w-xl text-lg text-white/85">
               Consulte serviços, registre solicitações com documentos, acompanhe seu protocolo e tire dúvidas com o TchapIA — sempre com fontes institucionais e decisão final por servidor responsável.
             </p>
-            {exibirServicos && (<>
-              <form role="search" className="mt-7 flex max-w-xl gap-2" onSubmit={(e) => e.preventDefault()}>
-                <label htmlFor="busca-servico" className="sr-only">Buscar serviço</label>
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-mt-suave" aria-hidden />
-                  <Input id="busca-servico" value={busca} maxLength={100} onChange={(e) => setBusca(e.target.value)} placeholder="Busque um serviço: aposentadoria, simulação, averbação…" className="h-12 pl-11 text-base text-mt-texto" />
-                </div>
-                <Button type="submit" variante="destaque" tamanho="g" aria-label="Buscar">
-                  <Search className="h-5 w-5" />
-                </Button>
-              </form>
+            {exibirServicos && (
               <div className="mt-6">
                 <LinkButton href="/servicos" variante="destaque" tamanho="g">Ver serviços</LinkButton>
               </div>
-            </>)}
+            )}
             {usuario?.perfis.includes("GESTOR") && (
               <div className="mt-6">
                 <LinkButton href={inicioDoPerfil(usuario)} variante="destaque" tamanho="g">Acessar painel do gestor</LinkButton>
@@ -123,7 +112,7 @@ export function Inicio() {
           </div>
           {servicos.isLoading && <Carregando />}
           {servicos.isError && <Alerta tipo="erro">Não foi possível carregar os serviços. {mensagemErro(servicos.error)}</Alerta>}
-          {servicos.data?.length === 0 && <Vazio titulo="Nenhum serviço encontrado para a busca." />}
+          {servicos.data?.length === 0 && <Vazio titulo="Nenhum serviço disponível." />}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             {servicos.data?.map((s) => <CartaoServico key={s.codigo} s={s} />)}
           </div>

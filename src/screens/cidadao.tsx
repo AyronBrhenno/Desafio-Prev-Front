@@ -246,7 +246,7 @@ function FormularioSolicitacao({ codigoInicial, rascunho }: { codigoInicial: str
                 <option value="">Selecione…</option>
                 {elegiveis.map((s) => <option key={s.codigo} value={s.codigo}>{s.nome}</option>)}
               </Select>
-              {servico && <fieldset className="mt-4 rounded-lg border border-mt-borda p-3"><legend className="px-1 text-sm font-semibold">Necessidades adicionais (opcional)</legend><p className="mb-2 text-xs text-mt-suave">O MTPREV.AI também identifica necessidades na descrição e no áudio. Marque os serviços para informar os dados desde já.</p><div className="grid gap-2 sm:grid-cols-2">{(servicos.data ?? []).filter((s) => s.codigo !== codigo).map((s) => <label key={s.codigo} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={adicionais.includes(s.codigo)} onChange={(e) => setAdicionais((a) => e.target.checked ? [...a, s.codigo] : a.filter((c) => c !== s.codigo))} />{s.nome}</label>)}</div></fieldset>}
+              {servico && <fieldset className="mt-4 rounded-lg border border-mt-borda p-3"><legend className="px-1 text-sm font-semibold">Necessidades adicionais (opcional)</legend><p className="mb-2 text-xs text-mt-suave">Marque os outros serviços que deseja incluir na análise deste pedido.</p><div className="grid gap-2 sm:grid-cols-2">{(servicos.data ?? []).filter((s) => s.codigo !== codigo).map((s) => <label key={s.codigo} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={adicionais.includes(s.codigo)} onChange={(e) => setAdicionais((a) => e.target.checked ? [...a, s.codigo] : a.filter((c) => c !== s.codigo))} />{s.nome}</label>)}</div></fieldset>}
             </Campo>
             {servico?.disponibilidade === "orientativo" && <Alerta tipo="aviso" className="mt-3">Serviço em modo orientativo: o pedido recebe orientação, mas o procedimento oficial segue os canais do MTPrev.</Alerta>}
           </CardContent>
@@ -279,7 +279,7 @@ function FormularioSolicitacao({ codigoInicial, rascunho }: { codigoInicial: str
                   ))}
                   {!servico.documentos_exigidos.length && <li className="text-mt-suave">Nenhum documento obrigatório.</li>}
                 </ul>
-                <SeletorArquivos arquivos={arquivos} onChange={setArquivos} />
+                <SeletorArquivos arquivos={arquivos} onChange={setArquivos} extensoes={[".pdf", ".docx", ".png", ".jpg", ".jpeg"]} />
               </CardContent>
             </Card>
           </>
@@ -319,6 +319,16 @@ export function SolicitacaoDetalhePagina() {
   const [registro, setRegistro] = useState<RegistroSolicitacao | null>(null);
   const q = useSolicitacao(id);
   const hist = useQuery({ queryKey: ["historico", id], queryFn: () => api<Historico[]>(`/solicitacoes/${id}/historico`), refetchInterval: q.data && ["RECEBIDA", "EM_PROCESSAMENTO"].includes(q.data.situacao) ? 3000 : false });
+  const remover = useMutation({
+    mutationFn: (documentoId: string) => api<SolicitacaoDetalhe>(`/solicitacoes/${id}/documentos/${documentoId}`, { method: "DELETE" }),
+    onSuccess: async (solicitacao) => {
+      const chave = ["solicitacao", solicitacao.id];
+      await qc.cancelQueries({ queryKey: chave });
+      qc.setQueryData(chave, solicitacao);
+      void qc.invalidateQueries({ queryKey: ["historico", solicitacao.id] });
+      void qc.invalidateQueries({ queryKey: ["minhas"] });
+    },
+  });
 
   useEffect(() => {
     const recebido = qc.getQueryData<RegistroSolicitacao>(chaveRegistro(id));
@@ -341,7 +351,7 @@ export function SolicitacaoDetalhePagina() {
       {registro?.id === id && (
         <>
           <Alerta tipo="sucesso" className="mb-4" titulo="Solicitação registrada">Guarde o número do protocolo: <strong>{s.protocolo}</strong>.</Alerta>
-          <div className="mb-4"><ResultadoAnexos anexos={registro.anexos} /></div>
+          <div className="mb-4"><ResultadoAnexos anexos={registro.anexos.filter((a) => !a.documento_id || s.documentos.some((d) => d.id === a.documento_id))} /></div>
         </>
       )}
       {s.resposta_disponivel && (
@@ -381,7 +391,13 @@ export function SolicitacaoDetalhePagina() {
           </Card>
           <Card>
             <CardHeader className="flex-row items-center justify-between"><CardTitle>Documentos</CardTitle>{s.pode_complementar && <Link className="text-sm text-mt-azul underline" href={`/solicitacoes/${s.id}/documentos`}>Enviar mais</Link>}</CardHeader>
-            <CardContent><ListaDocumentos docs={s.documentos} aoVisualizar={(d) => void baixar(`/solicitacoes/${s.id}/documentos/${d.id}/arquivo`, d.nome_original)} /></CardContent>
+            <CardContent className="space-y-3">
+              {remover.isError && <Alerta tipo="erro">{mensagemErro(remover.error)}</Alerta>}
+              {remover.data?.id === id && <Alerta tipo="sucesso">Arquivo removido.</Alerta>}
+              <ListaDocumentos docs={s.documentos} removendo={remover.isPending}
+                aoVisualizar={(d) => void baixar(`/solicitacoes/${s.id}/documentos/${d.id}/arquivo`, d.nome_original)}
+                aoRemover={(d) => { if (confirm(`Remover o arquivo "${d.nome_original}" desta solicitação?`)) remover.mutate(d.id); }} />
+            </CardContent>
           </Card>
         </div>
         <Card>
@@ -439,13 +455,17 @@ export function Complementacao() {
   const q = useSolicitacao(id);
   const catalogo = useServicos();
   const [dadosExtras, setDadosExtras] = useState<Record<string, string>>({});
+  const [servicosRemovidos, setServicosRemovidos] = useState<string[]>([]);
   const [texto, setTexto] = useState("");
   const [arquivos, setArquivos] = useState<File[]>([]);
+  const s = q.data;
+  const adicionais = (s?.dados_informados.servicos_adicionais as string[] | undefined) ?? [];
+  const selecionados = adicionais.filter((codigo) => !servicosRemovidos.includes(codigo));
   const m = useMutation({
     mutationFn: () => {
       const fd = new FormData();
       fd.append("texto", texto);
-      fd.append("dados", JSON.stringify(dadosExtras));
+      fd.append("dados", JSON.stringify({ ...dadosExtras, ...(servicosRemovidos.length ? { servicos_adicionais: selecionados } : {}) }));
       arquivos.forEach((a) => fd.append("arquivos", a));
       return api<SolicitacaoDetalhe>(`/solicitacoes/${id}/complementacoes`, { method: "POST", form: fd });
     },
@@ -455,9 +475,8 @@ export function Complementacao() {
     },
   });
   if (q.isLoading) return <Carregando />;
-  const s = q.data;
   const abertas = s?.pendencias.filter((p) => p.situacao === "aberta") ?? [];
-  const codigos = [s?.categoria, ...((s?.dados_informados.servicos_adicionais as string[] | undefined) ?? [])];
+  const codigos = [s?.categoria, ...selecionados];
   const campos = [...new Map((catalogo.data ?? []).filter((x) => codigos.includes(x.codigo)).flatMap((x) => x.campos)
     .map((c) => [c.nome, c])).values()];
   return (
@@ -471,6 +490,21 @@ export function Complementacao() {
               <ul className="list-disc pl-5">{abertas.map((p) => <li key={p.id}>{p.descricao}</li>)}</ul>
             </Alerta>
           )}
+          {!!adicionais.length && (
+            <fieldset className="space-y-2 rounded-xl border border-mt-borda bg-white p-4">
+              <legend className="px-1 font-semibold">Serviços adicionais</legend>
+              <p className="text-sm text-mt-suave">Desmarque os serviços que não fazem parte deste pedido.</p>
+              {adicionais.map((codigo) => (
+                <label key={codigo} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={selecionados.includes(codigo)} onChange={(e) => {
+                    const marcado = e.currentTarget.checked;
+                    setServicosRemovidos((atuais) => marcado ? atuais.filter((item) => item !== codigo) : [...atuais, codigo]);
+                  }} />
+                  {catalogo.data?.find((servico) => servico.codigo === codigo)?.nome ?? codigo}
+                </label>
+              ))}
+            </fieldset>
+          )}
           <Campo id="compl" rotulo="Informações complementares" ajuda="Explique o que está enviando ou corrigindo.">
             <Textarea id="compl" value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={5000} />
           </Campo>
@@ -478,7 +512,7 @@ export function Complementacao() {
           <SeletorArquivos arquivos={arquivos} onChange={setArquivos} />
           {m.isError && <Alerta tipo="erro">{mensagemErro(m.error)}</Alerta>}
           <div className="flex justify-end">
-            <Button type="submit" variante="destaque" carregando={m.isPending} disabled={!texto.trim() && !arquivos.length && !Object.values(dadosExtras).some(Boolean)}>Enviar complementação</Button>
+            <Button type="submit" variante="destaque" carregando={m.isPending} disabled={!texto.trim() && !arquivos.length && !servicosRemovidos.length && !Object.values(dadosExtras).some(Boolean)}>Enviar complementação</Button>
           </div>
         </form>
       )}

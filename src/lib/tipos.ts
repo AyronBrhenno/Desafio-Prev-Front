@@ -72,6 +72,7 @@ export interface Documento {
   origem: string;
   criado_em: string;
   sha256: string;
+  pode_remover?: boolean;
 }
 
 export interface Pendencia {

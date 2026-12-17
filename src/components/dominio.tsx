@@ -66,7 +66,12 @@ export function LinhaDoTempo({ itens }: { itens: Historico[] }) {
 
 const STATUS_DOC: Record<string, Tom> = { recebido: "azul", processando: "azul", processado: "verde", rejeitado: "vermelho", erro: "vermelho" };
 
-export function ListaDocumentos({ docs, aoVisualizar }: { docs: Documento[]; aoVisualizar?: (d: Documento) => void }) {
+export function ListaDocumentos({ docs, aoVisualizar, aoRemover, removendo }: {
+  docs: Documento[];
+  aoVisualizar?: (d: Documento) => void;
+  aoRemover?: (d: Documento) => void;
+  removendo?: boolean;
+}) {
   if (!docs.length) return <p className="text-sm text-mt-suave">Nenhum documento enviado.</p>;
   return (
     <Tabela legenda="Documentos enviados">
@@ -97,6 +102,12 @@ export function ListaDocumentos({ docs, aoVisualizar }: { docs: Documento[]; aoV
                 {d.paginas ? ` · ${d.paginas} pág.` : ""}
                 {d.metodo_extracao ? ` · ${d.metodo_extracao}` : ""}
               </span>
+              {aoRemover && d.pode_remover && (
+                <button type="button" className="block text-xs font-semibold text-red-700 underline disabled:opacity-50"
+                  aria-label={`Remover ${d.nome_original}`} disabled={removendo} onClick={() => aoRemover(d)}>
+                  Remover
+                </button>
+              )}
             </Td>
             <Td>{d.tipo_documental ? d.tipo_documental.replaceAll("_", " ") : "não identificado"}</Td>
             <Td>
@@ -116,7 +127,12 @@ export function ListaDocumentos({ docs, aoVisualizar }: { docs: Documento[]; aoV
 export const ACEITOS = ".pdf,.docx,.xlsx,.csv,.json,.txt,.png,.jpg,.jpeg,.mp3,.wav,.ogg,.webm,.m4a";
 export const LIMITE_MB = 15;
 
-export function SeletorArquivos({ arquivos, onChange, max = 10 }: { arquivos: File[]; onChange: (f: File[]) => void; max?: number }) {
+export function SeletorArquivos({ arquivos, onChange, max = 10, extensoes }: {
+  arquivos: File[];
+  onChange: (f: File[]) => void;
+  max?: number;
+  extensoes?: readonly string[];
+}) {
   const id = useId();
   const ref = useRef<HTMLInputElement>(null);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -124,11 +140,17 @@ export function SeletorArquivos({ arquivos, onChange, max = 10 }: { arquivos: Fi
     if (!lista) return;
     const novos = [...arquivos];
     const grandes: string[] = [];
+    const formatosInvalidos: string[] = [];
     for (const f of Array.from(lista)) {
-      if (f.size > LIMITE_MB * 1024 * 1024) grandes.push(f.name);
+      const nome = f.name.toLowerCase();
+      if (extensoes && !extensoes.some((extensao) => nome.endsWith(extensao))) formatosInvalidos.push(f.name);
+      else if (f.size > LIMITE_MB * 1024 * 1024) grandes.push(f.name);
       else if (!novos.some((x) => x.name === f.name && x.size === f.size)) novos.push(f);
     }
-    setAviso(grandes.length ? `Arquivo(s) acima de ${LIMITE_MB} MB ignorado(s): ${grandes.join(", ")}` : null);
+    const avisos: string[] = [];
+    if (formatosInvalidos.length) avisos.push(`Formato não permitido: ${formatosInvalidos.join(", ")}.`);
+    if (grandes.length) avisos.push(`Arquivo(s) acima de ${LIMITE_MB} MB ignorado(s): ${grandes.join(", ")}`);
+    setAviso(avisos.join(" ") || null);
     onChange(novos.slice(0, max));
   }
   return (
@@ -149,9 +171,9 @@ export function SeletorArquivos({ arquivos, onChange, max = 10 }: { arquivos: Fi
           </button>
         </p>
         <p className="mt-1 text-xs text-mt-suave">
-          PDF (textual ou digitalizado), DOCX, XLSX, CSV, JSON, TXT, imagens e áudio · até {LIMITE_MB} MB cada · máximo {max} arquivos
+          {extensoes?.join(", ") ?? "PDF (textual ou digitalizado), DOCX, XLSX, CSV, JSON, TXT, imagens e áudio"} · até {LIMITE_MB} MB cada · máximo {max} arquivos
         </p>
-        <input id={id} ref={ref} type="file" multiple accept={ACEITOS} className="sr-only" onChange={(e) => adicionar(e.target.files)} aria-label="Selecionar arquivos" />
+        <input id={id} ref={ref} type="file" multiple accept={extensoes?.join(",") ?? ACEITOS} className="sr-only" onChange={(e) => adicionar(e.target.files)} aria-label="Selecionar arquivos" />
       </div>
       {aviso && <p className="mt-2 text-xs font-semibold text-red-700" role="alert">{aviso}</p>}
       {!!arquivos.length && (
