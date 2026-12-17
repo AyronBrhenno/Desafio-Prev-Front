@@ -479,6 +479,17 @@ describe("envio no TchapIA", () => {
     await interacao.paste("+55 (65) 90000-0000");
     expect(telefone).toHaveValue("+55 (65) 90000-0000");
     expect(screen.getByLabelText(/descreva sua solicitação/i)).toHaveValue("Quero solicitar análise da minha aposentadoria.");
+
+    const seletor = screen.getByLabelText("Selecionar arquivos");
+    expect(seletor).toHaveAttribute("accept", ".pdf,.docx,.png,.jpg,.jpeg");
+    fireEvent.change(seletor, { target: { files: [new File(["pdf"], "documento.PDF"), new File(["csv"], "planilha.csv")] } });
+    expect(screen.getByRole("button", { name: "Remover documento.PDF" })).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("Formato não permitido: planilha.csv.");
+    fireEvent.drop(seletor, { dataTransfer: { files: [new File(["foto"], "foto.jpeg"), new File(["áudio"], "gravacao.mp3")] } });
+    expect(screen.getByRole("button", { name: "Remover foto.jpeg" })).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("Formato não permitido: gravacao.mp3.");
+    expect(screen.queryByRole("button", { name: /Remover (planilha|gravacao)/ })).not.toBeInTheDocument();
+
     expect(router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/solicitacoes\/nova\?servico=MTP01&rascunho=[\da-f-]+$/));
     expect(vi.mocked(api).mock.calls.some(([caminho]) => caminho === "/solicitacoes")).toBe(false);
   });
