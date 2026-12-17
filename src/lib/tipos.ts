@@ -169,6 +169,7 @@ export interface Conversa {
 }
 
 export interface RascunhoSolicitacaoChat {
+  jornada_id?: string | null;
   servico: string;
   campos: Record<string, string>;
   descricao: string;

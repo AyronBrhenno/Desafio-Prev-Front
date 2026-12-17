@@ -149,6 +149,7 @@ function FormularioSolicitacao({ codigoInicial, rascunho }: { codigoInicial: str
   const [arquivos, setArquivos] = useState<File[]>([]);
   const [erros, setErros] = useState<Record<string, string>>({});
   const [preenchidoPeloChat, setPreenchidoPeloChat] = useState(false);
+  const [jornadaChat, setJornadaChat] = useState<string | null>(null);
   const rascunhoLido = useRef(false);
   const [chave] = useState(() => crypto.randomUUID()); // Idempotency-Key: reenvio não duplica o protocolo
   const elegiveis = (servicos.data ?? []).filter((s) => s.gera_protocolo && s.disponibilidade !== "indisponivel");
@@ -161,6 +162,7 @@ function FormularioSolicitacao({ codigoInicial, rascunho }: { codigoInicial: str
     rascunhoLido.current = true;
     const dados = consumirRascunhoDoChat(rascunho, servico.codigo, usuario.id);
     if (!dados) return;
+    setJornadaChat(dados.jornada_id ?? null);
     const valoresIniciais: Record<string, string> = {};
     for (const campo of servico.campos) {
       const valor = dados.campos[campo.nome];
@@ -180,6 +182,7 @@ function FormularioSolicitacao({ codigoInicial, rascunho }: { codigoInicial: str
       const fd = new FormData();
       fd.append("servico", codigo);
       fd.append("descricao", descricao);
+      if (jornadaChat && codigo === codigoInicial) fd.append("jornada_chat_id", jornadaChat);
       const dados = Object.fromEntries(Object.entries(valores).filter(([, v]) => v !== ""));
       fd.append("dados", JSON.stringify({ ...dados, servicos_adicionais: adicionais }));
       arquivos.forEach((a) => fd.append("arquivos", a));
