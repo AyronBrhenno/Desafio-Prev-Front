@@ -396,7 +396,7 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
   const ditado = useRef("");
   const envioEmAndamento = useRef(false);
   const tentativaRetomada = useRef<string | null>(null);
-  const fim = useRef<HTMLDivElement>(null);
+  const historico = useRef<HTMLDivElement>(null);
   const montado = useRef(false);
   const leitura = useLeitura();
 
@@ -463,7 +463,8 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
   }, [conversas.data, conversaId]);
 
   useEffect(() => {
-    fim.current?.scrollIntoView({ block: "end" });
+    const painel = historico.current;
+    if (painel) painel.scrollTop = painel.scrollHeight;
   }, [mensagens.data?.length, visitante.length, pendente]);
 
   async function garantirConversa(): Promise<string> {
@@ -710,7 +711,7 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
           </span>
         )}
       </div>
-      <div className="flex-1 overflow-y-auto bg-mt-fundo p-3" aria-live="polite">
+      <div ref={historico} className="flex-1 overflow-y-auto bg-mt-fundo p-3" aria-live="polite">
         <ul className="space-y-3">
           <li className="flex gap-2">
             <span className="mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-mt-azul text-white" aria-hidden>
@@ -739,7 +740,6 @@ export function ChatPrevia({ compacto = false, onNavegar }: { compacto?: boolean
             </li>
           )}
         </ul>
-        <div ref={fim} />
       </div>
       {leitura.suportado && (
         <p className="px-3 pt-1 text-[10px] text-mt-suave" role="status">

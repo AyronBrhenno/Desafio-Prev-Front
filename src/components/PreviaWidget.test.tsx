@@ -54,16 +54,36 @@ beforeEach(() => {
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.mocked(api).mockReset();
   vi.mocked(requisicao).mockReset();
-  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
 });
 
 afterEach(() => {
   cleanup();
   cache.clear();
   sessionStorage.clear();
-  Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+it("rola apenas o histórico quando o usuário envia e recebe uma mensagem", async () => {
+  const retorno = respostaPendente();
+  vi.mocked(api).mockImplementation(async (url) => (
+    url === "/chat/publico/mensagens" ? retorno.promise : { sugestoes: [] }
+  ));
+
+  const campo = montar(null);
+  const historico = screen.getByText(/^Olá! Sou o TchapIA/).closest<HTMLElement>('[aria-live="polite"]')!;
+  const altura = vi.fn().mockReturnValue(360);
+  Object.defineProperty(historico, "scrollHeight", { configurable: true, get: altura });
+
+  fireEvent.change(campo, { target: { value: pergunta } });
+  expect(historico.scrollTop).toBe(0);
+  fireEvent.keyDown(campo, { key: "Enter" });
+  expect(historico.scrollTop).toBe(360);
+
+  altura.mockReturnValue(510);
+  await act(async () => retorno.concluir({ conteudo: resposta, acoes: [], sugestoes: [] }));
+  expect(await screen.findByText(resposta)).toBeVisible();
+  expect(historico.scrollTop).toBe(510);
 });
 
 it("retoma o atendimento após o login e mostra o link do protocolo", async () => {
