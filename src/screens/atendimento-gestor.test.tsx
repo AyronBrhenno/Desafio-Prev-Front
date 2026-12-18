@@ -11,6 +11,7 @@ import InicioPage from "@/app/(portal)/page";
 import ServicoDetalhePage from "@/app/(portal)/servicos/[codigo]/page";
 import ServicosPage from "@/app/(portal)/servicos/page";
 import AprovacoesPage from "@/app/painel/aprovacoes/page";
+import AuditoriaPage from "@/app/painel/auditoria/page";
 import PainelLayout from "@/app/painel/layout";
 import RelatorioPage from "@/app/painel/relatorios/[id]/page";
 import PedidoPage from "@/app/painel/solicitacoes/[id]/page";
@@ -103,6 +104,18 @@ describe("painel único do gestor", () => {
     expect(await screen.findByRole("button", { name: "Reprocessar pedido" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Aprovar e enviar ao cidadão" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Editar resposta" })).not.toBeInTheDocument();
+  });
+
+  it("mostra a contagem retornada pela verificação da auditoria", async () => {
+    const anterior = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (caminho, opcoes) => {
+      if (caminho === "/auditoria/integridade") return { integra: true, eventos_verificados: 42, primeiro_inconsistente: null };
+      if (caminho.startsWith("/auditoria/eventos")) return { itens: [], total: 0 };
+      return anterior(caminho, opcoes);
+    });
+    montar("/painel/auditoria", <PainelLayout><AuditoriaPage /></PainelLayout>);
+    fireEvent.click(await screen.findByRole("button", { name: "Verificar integridade" }));
+    expect(await screen.findByText("Cadeia íntegra: 42 eventos verificados.")).toBeInTheDocument();
   });
 
   it("redige uma sugestão a partir da orientação do gestor e só aplica quando ele escolhe", async () => {

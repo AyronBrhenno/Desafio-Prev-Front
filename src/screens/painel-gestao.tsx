@@ -482,12 +482,12 @@ export function Auditoria() {
   const acao = params.get("acao") ?? "";
   const protocolo = params.get("protocolo") ?? "";
   const q = useQuery({ queryKey: ["auditoria", acao, protocolo, pagina], queryFn: () => api<{ itens: Evento[]; total: number }>(`/auditoria/eventos?pagina=${pagina}&tamanho=50${acao ? `&acao=${encodeURIComponent(acao)}` : ""}${protocolo ? `&protocolo=${encodeURIComponent(protocolo)}` : ""}`) });
-  const integ = useMutation({ mutationFn: () => api<{ integra: boolean; total: number; primeiro_inconsistente?: number | null }>("/auditoria/integridade") });
+  const integ = useMutation({ mutationFn: () => api<{ integra: boolean; eventos_verificados: number; primeiro_inconsistente: number | null }>("/auditoria/integridade") });
   const mudar = (k: string, v: string) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p); setPagina(1); };
   return (
     <>
       <TituloPainel titulo="Trilha de auditoria" descricao="Registros somente de inserção, encadeados por hash (alterações e exclusões são bloqueadas no banco)." acoes={<Button variante="contorno" onClick={() => integ.mutate()} carregando={integ.isPending}><ShieldCheck className="h-4 w-4" aria-hidden /> Verificar integridade</Button>} />
-      {integ.data && <Alerta tipo={integ.data.integra ? "sucesso" : "erro"} className="mb-4">{integ.data.integra ? `Cadeia íntegra: ${integ.data.total} eventos verificados.` : `Inconsistência a partir do evento ${integ.data.primeiro_inconsistente}.`}</Alerta>}
+      {integ.data && <Alerta tipo={integ.data.integra ? "sucesso" : "erro"} className="mb-4">{integ.data.integra ? `Cadeia íntegra: ${integ.data.eventos_verificados} eventos verificados.` : `Inconsistência a partir do evento ${integ.data.primeiro_inconsistente}.`}</Alerta>}
       <div className="mb-3 flex flex-wrap gap-3">
         <Campo id="au-a" rotulo="Ação (prefixo)"><Input id="au-a" defaultValue={acao} onBlur={(e) => mudar("acao", e.target.value)} placeholder="revisao" /></Campo>
         <Campo id="au-p" rotulo="Protocolo"><Input id="au-p" defaultValue={protocolo} onBlur={(e) => mudar("protocolo", e.target.value)} placeholder="MTP-2026-000001" /></Campo>
