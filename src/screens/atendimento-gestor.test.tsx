@@ -105,6 +105,30 @@ describe("painel único do gestor", () => {
     expect(screen.queryByRole("button", { name: "Editar resposta" })).not.toBeInTheDocument();
   });
 
+  it("redige uma sugestão a partir da orientação do gestor e só aplica quando ele escolhe", async () => {
+    const anterior = vi.mocked(api).getMockImplementation()!;
+    const texto = "Sua certidão foi recebida. Acompanhe a análise pelo portal.";
+    vi.mocked(api).mockImplementation(async (caminho, opcoes) =>
+      caminho.endsWith("/minuta/sugestao") ? { texto } : anterior(caminho, opcoes));
+    montar("/painel/solicitacoes/sol1", <PainelLayout><PedidoPage /></PainelLayout>, { id: "sol1" });
+    fireEvent.click(await screen.findByRole("button", { name: "Editar resposta" }));
+    const gerar = screen.getByRole("button", { name: "Gerar sugestão com IA" });
+    expect(gerar).toBeDisabled();
+    const orientacoes = "Certidão recebida. Orientar acompanhamento pelo portal.";
+    fireEvent.change(screen.getByRole("textbox", { name: "Orientações para a IA" }), { target: { value: orientacoes } });
+    fireEvent.click(gerar);
+    const aplicar = await screen.findByRole("button", { name: "Usar sugestão na resposta" });
+    const resposta = screen.getByRole("textbox", { name: "Resposta" });
+    expect(resposta).toHaveValue("Resposta preparada para orientar o cidadão.");
+    expect(api).toHaveBeenCalledWith("/revisoes/individuais/sol1/minuta/sugestao", {
+      method: "POST", json: { orientacoes, versao_base: 2 },
+    });
+    fireEvent.click(aplicar);
+    expect(resposta).toHaveValue(texto);
+    expect(screen.getByRole("button", { name: "Salvar nova versão" })).toBeDisabled();
+    expect(api).not.toHaveBeenCalledWith("/revisoes/individuais/sol1/minuta", expect.anything());
+  });
+
   it("exige salvar ou cancelar uma edição de relatório antes de aprovar", async () => {
     montar("/painel/relatorios/rel1", <PainelLayout><RelatorioPage /></PainelLayout>, { id: "rel1" });
     const aprovar = await screen.findByRole("button", { name: "Aprovar e liberar PDF" });
